@@ -88,6 +88,25 @@ npm run watch    # same, rebuilds on change
 npm run check    # typecheck only
 ```
 
+## Offline evaluation (no browser needed)
+
+To review what the extension would render for a video — full segmentation with
+each word's pinyin, HSK level, and gloss — without loading Chrome:
+
+```sh
+npm run eval -- 498rv1BcvHM            # line-by-line breakdown
+npm run eval -- 498rv1BcvHM --words    # unique-word table (count/pinyin/HSK/gloss)
+npm run eval -- 498rv1BcvHM --en       # include YouTube's en translation per line
+```
+
+This runs the *actual* engine (`src/engine.ts` — the same code the overlay
+executes, extracted DOM-free for this purpose) over the video's real caption
+track, and ends with coverage stats (words with no dictionary entry, ambiguous
+readings). Captions are fetched with yt-dlp via `uvx` (install
+[uv](https://docs.astral.sh/uv/); no permanent yt-dlp install needed) and cached
+in `dist/eval/`. A `.json3` file path can be passed instead of a video ID to
+skip fetching.
+
 ## Install (Chrome)
 
 1. Run `npm run build`.

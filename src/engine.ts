@@ -1,0 +1,245 @@
+// The pure Mandarin "engine": word segmentation and gloss/pinyin selection.
+// No DOM or chrome.* dependencies, so the exact code that drives the overlay
+// can also run under Node for offline evaluation (scripts/eval.mjs).
+// Rendering (overlay, tooltips) lives in src/overlay.ts.
+
+import { lookup, isLoaded, has, type DictEntry } from './dict';
+import { pinyinNumToDiacritic } from './pinyin';
+import { getOverride } from './overrides';
+import { freqLoaded, wordLogProb } from './freq';
+
+export const HAN_RE = /[㐀-鿿]/; // CJK ideographs
+
+const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
+
+// Trim CC-CEDICT editorial noise so the actual translation leads: collapse the
+// traditional|simplified notation to just the simplified form (騰衝市|腾冲市 →
+// 腾冲市), drop pinyin cross-refs ([ta1 ri4]), parentheticals that cite Chinese
+// or run long (etymology/usage prose), classifier notations (CL:...), and
+// leading usage notes — while keeping short, useful tags like "(fig.)" or
+// "(of a river)". Falls back to the original if cleaning would leave nothing
+// (e.g. a word whose whole definition is a parenthetical grammatical note).
+export function cleanGloss(text: string): string {
+  const cleaned = text
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/[一-鿿]+\|([一-鿿]+)/g, '$1') // trad|simp headword ref → simplified
+    .replace(/\([^)]*[一-鿿][^)]*\)/g, '')
+    .replace(/\([^)]{25,}\)/g, '')
+    .replace(/\bCL:[^;]*/g, '')
+    .replace(/^(?:\s*\([^)]*\)\s*)+/, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s*;\s*/g, '; ')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/^[;\s]+|[;\s]+$/g, '')
+    .trim();
+  return cleaned.length ? cleaned : text;
+}
+
+// Rank a character's candidate entries so the useful common sense wins over
+// proper-noun / cross-reference / archaic clutter. CC-CEDICT capitalizes
+// proper-noun pinyin, and marks low-value entries with recognizable prefixes.
+function entryPenalty(e: DictEntry): number {
+  let p = 0;
+  if (/^[A-Z]/.test(e.pinyin)) p += 4; // surname / place name
+  const first = e.defs[0] ?? '';
+  if (/^surname /.test(first)) p += 4;
+  if (/^(old )?variant of /.test(first)) p += 3;
+  if (/^used in /.test(first)) p += 3; // cross-reference, not a real gloss
+  if (/^\(literary\)/.test(first)) p += 1;
+  if (/archaic/.test(first)) p += 2;
+  return p;
+}
+
+// Rank entries best-first: lowest penalty, then most definitions (a richer
+// entry is usually the more common reading — a good local proxy for frequency).
+export function rankEntries(entries: DictEntry[]): DictEntry[] {
+  return [...entries].sort(
+    (a, b) => entryPenalty(a) - entryPenalty(b) || b.defs.length - a.defs.length,
+  );
+}
+
+// Pick the best entry for a character, optionally constrained to a reading
+// (the syllable it takes inside the surrounding word).
+export function pickEntry(entries: DictEntry[], syllable?: string): DictEntry {
+  let candidates = entries;
+  if (syllable) {
+    const matches = entries.filter((e) => e.pinyin.toLowerCase() === syllable.toLowerCase());
+    if (matches.length > 0) candidates = matches;
+  }
+  return rankEntries(candidates)[0];
+}
+
+// A CC-CEDICT entry can be a pure cross-reference — "see X", "variant of X",
+// "abbr. for X" — where the gloss carries no meaning of its own but points at
+// another headword (腾冲 → "see 腾冲市"). Resolve one hop: look the target up and
+// use its real definition instead of the redirect. Assumes cleanGloss has
+// already collapsed traditional|simplified to the simplified form.
+const XREF_RE = /^(?:see(?: also)?|variant of|old variant of|abbr\.(?: for)?|used in)\s+([一-鿿]+)$/i;
+
+function resolveGloss(gloss: string): string {
+  const m = XREF_RE.exec(gloss);
+  if (!m) return gloss;
+  const target = lookup(m[1]);
+  if (!target || target.length === 0) return gloss;
+  const resolved = cleanGloss(rankEntries(target)[0].defs.join('; '));
+  // Only substitute a real definition — not another bare redirect or nothing —
+  // so we never chase a chain or blank out the tooltip.
+  return resolved && !XREF_RE.test(resolved) ? resolved : gloss;
+}
+
+// Cleaned, cross-reference-resolved gloss ready for display.
+export function displayGloss(defs: string[]): string {
+  return resolveGloss(cleanGloss(defs.join('; ')));
+}
+
+// Pinyin for a reduplication, sized to the actual token: cycle the doubled
+// form's syllables so the syllable count matches the character count — 哈哈哈 →
+// "hā hā hā", 谢谢谢谢 → "xiè xie xiè xie" (which also preserves the tone pattern).
+export function repeatRunPinyin(word: string): string | null {
+  const chars = [...word];
+  if (chars.length < 2 || !chars.every((c) => c === chars[0])) return null;
+  const doubled = lookup(chars[0] + chars[0]);
+  let sylls: string[] = [];
+  if (doubled && doubled.length > 0) {
+    sylls = pinyinNumToDiacritic(rankEntries(doubled)[0].pinyin).split(/\s+/).filter(Boolean);
+  } else {
+    const single = lookup(chars[0]);
+    if (single && single.length > 0) sylls = [pinyinNumToDiacritic(pickEntry(single).pinyin)];
+  }
+  if (sylls.length === 0) return null;
+  return chars.map((_, i) => sylls[i % sylls.length]).join(' ');
+}
+
+// Word-level pinyin (tone marks) for the inline-gloss / pinyin mode.
+export function wordPinyin(word: string): string {
+  const ov = getOverride(word);
+  if (ov) return ov.pinyin;
+  const rr = repeatRunPinyin(word);
+  if (rr) return rr;
+  const chars = [...word];
+  const entries = lookup(word);
+  if (entries && entries.length > 0) return pinyinNumToDiacritic(rankEntries(entries)[0].pinyin);
+  if (chars.length > 1) {
+    const parts = chars.map((c) => {
+      const ce = lookup(c);
+      return ce ? pinyinNumToDiacritic(pickEntry(ce).pinyin) : '';
+    });
+    if (parts.some((p) => p)) return parts.filter(Boolean).join(' ');
+  }
+  return '';
+}
+
+const MAX_WORD = 6;
+
+export interface Token {
+  segment: string;
+  isWordLike: boolean;
+}
+
+// Frequency-weighted (Viterbi) segmentation of a run of Chinese: find the split
+// into CC-CEDICT words (or single characters) that maximizes total word
+// log-probability. This resolves greedy ambiguities correctly — 有一点点 →
+// 有 / 一点点 (not 有一点 / orphaned 点), 买价格 → 买 / 价格 (not 买价 / 格) —
+// because it prefers the more frequent word sequence overall.
+function viterbiHan(s: string): string[] {
+  const n = s.length;
+  const best = new Array<number>(n + 1).fill(-Infinity);
+  const back = new Array<number>(n + 1).fill(0);
+  best[0] = 0;
+  for (let i = 1; i <= n; i++) {
+    for (let len = 1; len <= Math.min(MAX_WORD, i); len++) {
+      const j = i - len;
+      const word = s.slice(j, i);
+      if (len === 1 || has(word)) {
+        const score = best[j] + wordLogProb(word);
+        if (score > best[i]) {
+          best[i] = score;
+          back[i] = j;
+        }
+      }
+    }
+  }
+  const out: string[] = [];
+  for (let i = n; i > 0; i = back[i]) out.unshift(s.slice(back[i], i));
+  return out;
+}
+
+// Greedy forward maximum-matching fallback, used after the dictionary loads but
+// before the frequency table does (the line re-renders once frequency arrives).
+function greedyHan(s: string): string[] {
+  const out: string[] = [];
+  const n = s.length;
+  let i = 0;
+  while (i < n) {
+    let matched = '';
+    for (let len = Math.min(4, n - i); len >= 2; len--) {
+      if (has(s.slice(i, i + len))) {
+        matched = s.slice(i, i + len);
+        break;
+      }
+    }
+    out.push(matched || s[i]);
+    i += matched ? matched.length : 1;
+  }
+  return out;
+}
+
+// Collapse reduplicated onomatopoeia — a run of the same character (哈哈哈,
+// 呵呵呵) — into one token, rather than the segmenter's arbitrary 哈哈 / 哈 split.
+export function isRepeatRun(s: string): boolean {
+  const chars = [...s];
+  return chars.length > 0 && chars.every((c) => c === chars[0]);
+}
+function mergeRepeats(words: string[]): string[] {
+  const out: string[] = [];
+  for (const w of words) {
+    const last = out.length - 1;
+    if (last >= 0 && isRepeatRun(out[last]) && isRepeatRun(w) && [...out[last]][0] === [...w][0]) {
+      out[last] += w;
+    } else {
+      out.push(w);
+    }
+  }
+  return out;
+}
+
+// Split a line into tokens: Chinese runs (segmented by word), numeric runs, and
+// other runs (punctuation/latin). Before the dictionary loads we fall back to
+// Intl.Segmenter so something renders immediately.
+export function segmentLine(text: string): Token[] {
+  if (!isLoaded()) {
+    return [...segmenter.segment(text)].map((s) => ({
+      segment: s.segment,
+      isWordLike: s.isWordLike ?? false,
+    }));
+  }
+  const tokens: Token[] = [];
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    const ch = text[i];
+    if (HAN_RE.test(ch)) {
+      let j = i;
+      while (j < n && HAN_RE.test(text[j])) j++;
+      const run = text.slice(i, j);
+      const words = mergeRepeats(freqLoaded() ? viterbiHan(run) : greedyHan(run));
+      for (const w of words) tokens.push({ segment: w, isWordLike: true });
+      i = j;
+    } else if (/[0-9]/.test(ch)) {
+      // A numeric token is a thousands-grouped number (1,000 / 12,345.6) or a
+      // plain/decimal number (255 / 3.5). A comma that isn't a real thousands
+      // separator — e.g. a count like "1,2,3" — is NOT absorbed, so those split
+      // into separate numbers instead of merging into 123.
+      const m = /^(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)/.exec(text.slice(i));
+      const num = m ? m[0] : ch;
+      tokens.push({ segment: num, isWordLike: true });
+      i += num.length;
+    } else {
+      let j = i;
+      while (j < n && !HAN_RE.test(text[j]) && !/[0-9]/.test(text[j])) j++;
+      tokens.push({ segment: text.slice(i, j), isWordLike: false });
+      i = j;
+    }
+  }
+  return tokens;
+}
