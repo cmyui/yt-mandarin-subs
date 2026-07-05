@@ -71,11 +71,20 @@ function entryPenalty(e: DictEntry): number {
   return p;
 }
 
-// Rank entries best-first: lowest penalty, then most definitions (a richer
-// entry is usually the more common reading — a good local proxy for frequency).
+// A def field can pack several ";"-separated senses ("place; location; area"),
+// so richness is measured in senses, not def fields — 地方 dì fang has 3 defs
+// but 8 senses, vs dì fāng's 3/3, and the everyday reading should win.
+function senseCount(e: DictEntry): number {
+  let n = 0;
+  for (const d of e.defs) n += d.split(';').filter((s) => s.trim().length > 0).length;
+  return n;
+}
+
+// Rank entries best-first: lowest penalty, then most senses (a richer entry is
+// usually the more common reading — a good local proxy for frequency).
 export function rankEntries(entries: DictEntry[]): DictEntry[] {
   return [...entries].sort(
-    (a, b) => entryPenalty(a) - entryPenalty(b) || b.defs.length - a.defs.length,
+    (a, b) => entryPenalty(a) - entryPenalty(b) || senseCount(b) - senseCount(a),
   );
 }
 
