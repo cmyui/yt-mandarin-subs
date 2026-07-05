@@ -237,13 +237,32 @@ function pickEntry(entries: DictEntry[], syllable?: string): DictEntry {
   return rankEntries(candidates)[0];
 }
 
+// Pinyin for a reduplication, sized to the actual token: cycle the doubled
+// form's syllables so the syllable count matches the character count — 哈哈哈 →
+// "hā hā hā", 谢谢谢谢 → "xiè xie xiè xie" (which also preserves the tone pattern).
+function repeatRunPinyin(word: string): string | null {
+  const chars = [...word];
+  if (chars.length < 2 || !chars.every((c) => c === chars[0])) return null;
+  const doubled = lookup(chars[0] + chars[0]);
+  let sylls: string[] = [];
+  if (doubled && doubled.length > 0) {
+    sylls = pinyinNumToDiacritic(rankEntries(doubled)[0].pinyin).split(/\s+/).filter(Boolean);
+  } else {
+    const single = lookup(chars[0]);
+    if (single && single.length > 0) sylls = [pinyinNumToDiacritic(pickEntry(single).pinyin)];
+  }
+  if (sylls.length === 0) return null;
+  return chars.map((_, i) => sylls[i % sylls.length]).join(' ');
+}
+
 // Word-level pinyin (tone marks) for the inline-gloss / pinyin mode.
 function wordPinyin(word: string): string {
   const ov = getOverride(word);
   if (ov) return ov.pinyin;
+  const rr = repeatRunPinyin(word);
+  if (rr) return rr;
   const chars = [...word];
-  const key = chars.length > 2 && isRepeatRun(word) && !lookup(word) ? chars[0] + chars[0] : word;
-  const entries = lookup(key);
+  const entries = lookup(word);
   if (entries && entries.length > 0) return pinyinNumToDiacritic(rankEntries(entries)[0].pinyin);
   if (chars.length > 1) {
     const parts = chars.map((c) => {
@@ -284,6 +303,16 @@ function buildWordTooltip(word: string): void {
     // Curated primary reading/gloss for a high-frequency word.
     tooltipEl.appendChild(ttDiv('mss-tt-pinyin', wordOverride.pinyin));
     tooltipEl.appendChild(ttDiv('mss-tt-def', wordOverride.gloss));
+  } else if (isRepeatRun(word) && chars.length >= 2) {
+    // Reduplication: pinyin sized to the token (哈哈哈 → hā hā hā), meaning from
+    // the doubled form (哈哈 → "laughing out loud").
+    const rr = repeatRunPinyin(word);
+    if (rr) tooltipEl.appendChild(ttDiv('mss-tt-pinyin', rr));
+    const e = entries?.[0];
+    if (e) tooltipEl.appendChild(ttDiv('mss-tt-def', cleanGloss(e.defs.join('; '))));
+    else if (!rr) {
+      tooltipEl.appendChild(ttDiv('mss-tt-muted', isLoaded() ? 'no dictionary entry' : 'loading dictionary…'));
+    }
   } else if (entries && entries.length > 0) {
     for (const e of rankEntries(entries)) {
       tooltipEl.appendChild(ttDiv('mss-tt-pinyin', pinyinNumToDiacritic(e.pinyin)));
