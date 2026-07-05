@@ -50,6 +50,15 @@ function describe(word) {
     const gloss = eng.displayGloss(eng.rankEntries(entries)[0].defs);
     return { pinyin, hsk, gloss, entries: entries.length };
   }
+  const redupFb = eng.redupFallbackEntries(word);
+  if (redupFb) {
+    return {
+      pinyin,
+      hsk: hsk ?? hskLevel(chars[0]),
+      gloss: `reduplication of ${chars[0]} · ${eng.displayGloss(redupFb[0].defs)}`,
+      entries: 1,
+    };
+  }
   return { pinyin, hsk, gloss: '(no entry)', entries: 0 };
 }
 

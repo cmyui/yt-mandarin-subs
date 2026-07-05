@@ -13,11 +13,11 @@ import { getOverride } from './overrides';
 import { getModes } from './modes';
 import {
   HAN_RE,
-  cleanGloss,
   rankEntries,
   pickEntry,
   displayGloss,
   repeatRunPinyin,
+  redupFallbackEntries,
   wordPinyin,
   isRepeatRun,
   segmentLine,
@@ -203,12 +203,16 @@ function buildWordTooltip(word: string): void {
   const glossKey =
     chars.length > 2 && isRepeatRun(word) && !lookup(word) ? chars[0] + chars[0] : word;
 
+  // A reduplication whose doubled form has no entry falls back to the base
+  // character for its meaning and HSK level (做做 → 做 "to do", HSK 1).
+  const redupFb = redupFallbackEntries(word);
+
   const head = document.createElement('div');
   head.className = 'mss-tt-word';
   const wordSpan = document.createElement('span');
   wordSpan.textContent = word;
   head.appendChild(wordSpan);
-  const lvl = hskLevel(glossKey);
+  const lvl = hskLevel(glossKey) ?? (redupFb ? hskLevel(chars[0]) : null);
   if (lvl !== null) {
     const badge = document.createElement('span');
     badge.className = 'mss-tt-hsk';
@@ -229,8 +233,12 @@ function buildWordTooltip(word: string): void {
     const rr = repeatRunPinyin(word);
     if (rr) tooltipEl.appendChild(ttDiv('mss-tt-pinyin', rr));
     const e = entries?.[0];
-    if (e) tooltipEl.appendChild(ttDiv('mss-tt-def', cleanGloss(e.defs.join('; '))));
-    else if (!rr) {
+    if (e) tooltipEl.appendChild(ttDiv('mss-tt-def', displayGloss(e.defs)));
+    else if (redupFb) {
+      tooltipEl.appendChild(
+        ttDiv('mss-tt-def', `reduplication of ${chars[0]} · ${displayGloss(redupFb[0].defs)}`),
+      );
+    } else if (!rr) {
       tooltipEl.appendChild(ttDiv('mss-tt-muted', isLoaded() ? 'no dictionary entry' : 'loading dictionary…'));
     }
   } else if (entries && entries.length > 0) {

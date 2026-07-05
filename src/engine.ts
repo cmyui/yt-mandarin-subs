@@ -12,24 +12,45 @@ export const HAN_RE = /[㐀-鿿]/; // CJK ideographs
 
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
 
-// Trim CC-CEDICT editorial noise so the actual translation leads: collapse the
-// traditional|simplified notation to just the simplified form (騰衝市|腾冲市 →
-// 腾冲市), drop pinyin cross-refs ([ta1 ri4]), parentheticals that cite Chinese
-// or run long (etymology/usage prose), classifier notations (CL:...), and
-// leading usage notes — while keeping short, useful tags like "(fig.)" or
-// "(of a river)". Falls back to the original if cleaning would leave nothing
-// (e.g. a word whose whole definition is a parenthetical grammatical note).
-export function cleanGloss(text: string): string {
-  const cleaned = text
+// Clean one CC-CEDICT sense: collapse the traditional|simplified notation to
+// just the simplified form (騰衝市|腾冲市 → 腾冲市), drop pinyin cross-refs
+// ([ta1 ri4]), parentheticals that cite Chinese or run long (etymology/usage
+// prose), and classifier notations (CL:...) — while keeping short, useful tags
+// like "(fig.)" or "(of a river)".
+function cleanSense(text: string): string {
+  return text
     .replace(/\[[^\]]*\]/g, '')
     .replace(/[一-鿿]+\|([一-鿿]+)/g, '$1') // trad|simp headword ref → simplified
     .replace(/\([^)]*[一-鿿][^)]*\)/g, '')
     .replace(/\([^)]{25,}\)/g, '')
-    .replace(/\bCL:[^;]*/g, '')
-    .replace(/^(?:\s*\([^)]*\)\s*)+/, '')
+    .replace(/\bCL:.*$/, '')
+    // pronunciation notes whose pinyin the bracket-strip removed, left as
+    // husks inside a sense: "conduct (Taiwan pr. )" → "conduct"
+    .replace(/\(\s*(?:also|old|Taiwan|colloquial|coll\.)?\s*pr\.\s*\)/gi, '')
     .replace(/\(\s*\)/g, '')
-    .replace(/\s*;\s*/g, '; ')
     .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+// A sense whose payload was stripped away is a husk, not a meaning: bare
+// pronunciation cross-refs ("also pr. [nei4 ge5]" → "also pr.", "(Taiwan pr.
+// [zong4])" → "(Taiwan pr. )") and the like. Drop them entirely.
+const HUSK_RE = /^\(?\s*(?:also|old|Taiwan|colloquial|coll\.)?\s*pr\.(?:\s*etc\.?)?\s*\)?$/i;
+
+// Trim CC-CEDICT editorial noise so the actual translation leads. Senses are
+// cleaned individually and dropped when nothing meaningful survives — cleaning
+// the joined string instead would leave empty slots ("a; ; b") and dangling
+// fragments. Leading usage notes are still stripped from the front of the
+// result. Falls back to the original if cleaning would leave nothing (e.g. a
+// word whose whole definition is a parenthetical grammatical note).
+export function cleanGloss(text: string): string {
+  const senses = text
+    .split(/\s*;\s*/)
+    .map(cleanSense)
+    .filter((s) => s.length > 0 && !HUSK_RE.test(s));
+  const cleaned = senses
+    .join('; ')
+    .replace(/^(?:\s*\([^)]*\)\s*)+/, '')
     .replace(/^[;\s]+|[;\s]+$/g, '')
     .trim();
   return cleaned.length ? cleaned : text;
@@ -87,9 +108,17 @@ function resolveGloss(gloss: string): string {
   return resolved && !XREF_RE.test(resolved) ? resolved : gloss;
 }
 
-// Cleaned, cross-reference-resolved gloss ready for display.
+// Show at most this many senses. CC-CEDICT orders senses roughly common-first,
+// so the tail of a huge entry (就 has 20+) is archaic/niche usage that buries
+// the meaning a learner needs.
+const MAX_SENSES = 8;
+
+// Cleaned, cross-reference-resolved gloss ready for display, capped to the
+// leading senses ("…" marks the cut).
 export function displayGloss(defs: string[]): string {
-  return resolveGloss(cleanGloss(defs.join('; ')));
+  const gloss = resolveGloss(cleanGloss(defs.join('; ')));
+  const senses = gloss.split('; ');
+  return senses.length > MAX_SENSES ? `${senses.slice(0, MAX_SENSES).join('; ')}; …` : gloss;
 }
 
 // Pinyin for a reduplication, sized to the actual token: cycle the doubled
@@ -108,6 +137,19 @@ export function repeatRunPinyin(word: string): string | null {
   }
   if (sylls.length === 0) return null;
   return chars.map((_, i) => sylls[i % sylls.length]).join(' ');
+}
+
+// For a reduplicated token (做做, 对对对) whose doubled form has no dictionary
+// entry, the meaning lives on the single base character (做做 "do a bit" → 做
+// "to do"). Returns the base character's ranked entries for that fallback, or
+// null when it doesn't apply (not a reduplication, or the word/doubled form
+// has its own entry — 谢谢谢谢 → 谢谢 is handled by the normal path).
+export function redupFallbackEntries(word: string): DictEntry[] | null {
+  const chars = [...word];
+  if (chars.length < 2 || !isRepeatRun(word)) return null;
+  if (lookup(word) || lookup(chars[0] + chars[0])) return null;
+  const base = lookup(chars[0]);
+  return base && base.length > 0 ? rankEntries(base) : null;
 }
 
 // Word-level pinyin (tone marks) for the inline-gloss / pinyin mode.
