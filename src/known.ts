@@ -20,6 +20,10 @@ export function knownCount(): number {
   return known.size;
 }
 
+export function getKnownWords(): string[] {
+  return [...known];
+}
+
 function persist(): Promise<void> {
   return chrome.storage.local.set({ [KEY]: [...known] });
 }
