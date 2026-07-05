@@ -568,14 +568,24 @@ function loop(): void {
       overlayEl.classList.toggle('mss-hidden', text.length === 0);
     }
 
-    // English line (dual-sub), matched to playback by its own timestamps
+    // English line (dual-sub), matched to playback by its own timestamps.
     if (enEl) {
-      const enIdx = modes.english && enCues.length ? activeCueIndexIn(enCues, tMs) : -1;
-      if (enIdx !== currentEnIdx) {
-        currentEnIdx = enIdx;
-        const enText = enIdx >= 0 ? enCues[enIdx].text : '';
-        enEl.textContent = enText;
-        enEl.classList.toggle('mss-hidden', enText.length === 0);
+      if (!modes.english) {
+        // Mode off: hide explicitly. The index-diff below can't catch this when
+        // currentEnIdx is already -1 (e.g. right after a mode-change re-render).
+        if (!enEl.classList.contains('mss-hidden')) {
+          enEl.classList.add('mss-hidden');
+          enEl.textContent = '';
+        }
+        currentEnIdx = -1;
+      } else {
+        const enIdx = enCues.length ? activeCueIndexIn(enCues, tMs) : -1;
+        if (enIdx !== currentEnIdx) {
+          currentEnIdx = enIdx;
+          const enText = enIdx >= 0 ? enCues[enIdx].text : '';
+          enEl.textContent = enText;
+          enEl.classList.toggle('mss-hidden', enText.length === 0);
+        }
       }
     }
   }
