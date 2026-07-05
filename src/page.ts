@@ -39,6 +39,7 @@ interface Cue {
 interface YTPlayer extends HTMLElement {
   getPlayerResponse?: () => any;
   getOption?: (module: string, option: string) => any;
+  setOption?: (module: string, option: string, value: any) => void;
 }
 
 function post(message: object): void {
@@ -170,7 +171,9 @@ let enInFlight = false;
 let wantEnglish = false;
 let lastCcOn: boolean | null = null;
 let lastApplies: boolean | null = null;
+let nudges = 0;
 let timer: number | undefined;
+const MAX_NUDGES = 5;
 
 // The in-flight guards are load-bearing: fetchViaPot calls fetch() on a
 // timedtext URL, which trips our own fetch/XHR hooks below → maybeFetch() →
@@ -221,6 +224,22 @@ function captionsOn(): boolean {
   }
 }
 
+// The player fetches the timedtext lazily — only when it first renders a native
+// caption during playback — so on a fresh open we often have no pot-bearing URL
+// yet and thus no cues (the icon goes blue but nothing shows until the user
+// toggles CC). Ask the player to reload its caption track: this issues a
+// timedtext request our hook captures, without changing the selected track or
+// the CC button state (unlike a full off/on toggle). Capped so we don't spam.
+function nudgeCaptionFetch(): void {
+  if (nudges >= MAX_NUDGES) return;
+  nudges++;
+  try {
+    getPlayer()?.setOption?.('captions', 'reload', true);
+  } catch {
+    // ignore
+  }
+}
+
 function announce(): void {
   const pr = getPlayerResponse();
   const id = currentVideoId();
@@ -247,7 +266,12 @@ function tick(): void {
     lastApplies = applies;
     post({ type: CC_STATE_MSG, videoId: currentVideoId(), applies, on });
   }
-  if (applies && on) maybeFetch();
+  if (applies && on) {
+    // No pot-bearing URL captured yet? Nudge the player to fetch its caption
+    // track so our hook can grab one; otherwise we'd wait on its lazy fetch.
+    if (!potUrl) nudgeCaptionFetch();
+    maybeFetch();
+  }
 
   timer = window.setTimeout(tick, 400);
 }
@@ -264,6 +288,7 @@ function restart(): void {
   potUrl = null;
   lastCcOn = null;
   lastApplies = null;
+  nudges = 0;
   post({ type: NAV_MSG, videoId: currentVideoId() });
   tick();
 }
