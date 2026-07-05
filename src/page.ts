@@ -13,6 +13,8 @@
 export {};
 
 const CUES_MSG = 'YT_MANDARIN_SUBS/CUES';
+const ENGLISH_MSG = 'YT_MANDARIN_SUBS/ENGLISH';
+const WANT_ENGLISH_MSG = 'YT_MANDARIN_SUBS/WANT_ENGLISH';
 const NAV_MSG = 'YT_MANDARIN_SUBS/NAV';
 const TIMEDTEXT_RE = /\/api\/timedtext\?/;
 const TAG = '%c[MandarinSubs]%c';
@@ -90,9 +92,9 @@ function pickChineseTrack(tracks: CaptionTrack[]): CaptionTrack | null {
   );
 }
 
-// Make the player load the chosen track, which fires the timedtext request
-// whose response we intercept. Match the player's tracklist entry to `chosen`.
-function selectChosenTrack(): boolean {
+// Make the player load a track by language code, firing the timedtext request
+// whose response we intercept.
+function selectTrack(languageCode: string): boolean {
   const player = getPlayer();
   if (!player?.getOption || !player.setOption) return false;
   let list: any[];
@@ -103,9 +105,11 @@ function selectChosenTrack(): boolean {
   }
   if (list.length === 0) return false;
   const target =
-    list.find((t) => t.languageCode === chosen?.languageCode) ??
-    list.find((t) => (t.languageCode ?? '').toLowerCase().startsWith('zh')) ??
-    list[0];
+    list.find((t) => t.languageCode === languageCode) ??
+    (languageCode.toLowerCase().startsWith('zh')
+      ? list.find((t) => (t.languageCode ?? '').toLowerCase().startsWith('zh'))
+      : undefined);
+  if (!target) return false;
   try {
     player.setOption('captions', 'track', target);
     return true;
@@ -140,40 +144,73 @@ function parseJson3(body: string): Cue[] {
   }));
 }
 
-// --- Intercept the player's caption responses.
-let posted = false;
+// --- Intercept the player's caption responses (Chinese always; English when
+// dual-sub is requested).
+let posted = false; // Chinese cues posted
+let gotEn = false; // English cues posted
+let potUrl: string | null = null; // a pot-bearing timedtext URL for the current video
 
-// A timedtext response is "ours" if it's for the current video and targets the
-// chosen track (its `tlang` translation target, or else its `lang`, matches).
-function isChosenResponse(url: string): boolean {
-  if (!chosen) return false;
-  let params: URLSearchParams;
+// The effective target language of a timedtext response for the current video
+// (its translation target `tlang`, else its source `lang`), or null.
+function responseTargetLang(url: string): string | null {
   try {
-    params = new URL(url, location.href).searchParams;
+    const params = new URL(url, location.href).searchParams;
+    if (params.get('v') !== currentVideoId()) return null;
+    return params.get('tlang') || params.get('lang');
   } catch {
-    return false;
+    return null;
   }
-  if (params.get('v') !== currentVideoId()) return false;
-  const effective = params.get('tlang') || params.get('lang');
-  return effective === chosen.languageCode;
+}
+
+// Remember a working (pot-bearing) timedtext URL for the current video so we can
+// refetch it with &tlang=en for machine-translated English (dual-sub). We use
+// YouTube's translation rather than the video's own "en" track because creators
+// sometimes mislabel tracks — e.g. this test video's "en" track is actually
+// pinyin, not English.
+function noteTimedtextUrl(url: string): void {
+  if (responseTargetLang(url) !== null) potUrl = url;
 }
 
 function handleCaptionBody(url: string, body: string): void {
-  if (posted || !body || !isChosenResponse(url)) return;
+  if (!body || posted || !chosen) return;
+  if (responseTargetLang(url) !== chosen.languageCode) return;
   let cues: Cue[];
   try {
     cues = parseJson3(body);
   } catch {
-    return; // not json3 / unparseable — ignore
+    return;
   }
   if (cues.length === 0) return;
   posted = true;
   log(`captured ${cues.length} cues from player response — rendering overlay.`);
   post({ type: CUES_MSG, videoId: currentVideoId(), cues });
   // We needed the player's captions ON to intercept them; now turn them off so
-  // YouTube's native rendering doesn't double up with our overlay. (Doing this
-  // via the API is more reliable than CSS-hiding YouTube's caption DOM.)
+  // YouTube's native rendering doesn't double up with our overlay.
   disableNativeCaptions();
+  if (wantEnglish) maybeFetchEnglish();
+}
+
+// Machine-translated English for dual-sub: refetch the captured pot URL with
+// &tlang=en. The pot is per-video and valid for a translation; this needs no
+// extra track-load, so it doesn't flash native captions.
+async function fetchEnglish(): Promise<void> {
+  if (!wantEnglish || gotEn || !potUrl || !chosen) return;
+  try {
+    const u = new URL(potUrl);
+    u.searchParams.set('fmt', 'json3');
+    u.searchParams.set('lang', chosen.languageCode);
+    u.searchParams.set('tlang', 'en');
+    u.searchParams.delete('kind');
+    const body = await fetch(u.toString(), { credentials: 'same-origin' }).then((r) => r.text());
+    if (!body) return; // pot still settling; caller retries
+    const cues = parseJson3(body);
+    if (cues.length === 0) return;
+    gotEn = true;
+    log(`fetched ${cues.length} English cues (auto-translated, dual-sub).`);
+    post({ type: ENGLISH_MSG, videoId: currentVideoId(), cues });
+  } catch {
+    // ignore; caller retries
+  }
 }
 
 function disableNativeCaptions(): void {
@@ -200,6 +237,7 @@ window.fetch = function (input: RequestInfo | URL, init?: RequestInit) {
   }
   const promise = origFetch.call(this, input as any, init);
   if (url && TIMEDTEXT_RE.test(url)) {
+    noteTimedtextUrl(url);
     // Attached before the player's own .then, so clone() runs before the body
     // is consumed.
     promise
@@ -223,6 +261,7 @@ const origOpen = XMLHttpRequest.prototype.open;
 XMLHttpRequest.prototype.open = function (method: string, url: string | URL, ...rest: any[]) {
   const u = typeof url === 'string' ? url : url.href;
   if (TIMEDTEXT_RE.test(u)) {
+    noteTimedtextUrl(u);
     this.addEventListener('load', function (this: XMLHttpRequest) {
       try {
         handleCaptionBody(u, this.responseText);
@@ -237,8 +276,10 @@ XMLHttpRequest.prototype.open = function (method: string, url: string | URL, ...
 // --- Orchestration. Read the track list, then keep nudging the player to load
 // the chosen track until we've intercepted its caption response.
 let chosen: CaptionTrack | null = null;
+let wantEnglish = false; // dual-sub requested by the content script
 let announced = false;
 let timer: number | undefined;
+let enTimer: number | undefined;
 
 function tick(attempt: number): void {
   const wantId = currentVideoId();
@@ -264,9 +305,10 @@ function tick(attempt: number): void {
               'they are burned in — this video cannot work here.',
           );
         }
+        if (wantEnglish) maybeFetchEnglish();
       }
     }
-    if (chosen && !posted) selectChosenTrack();
+    if (chosen && !posted) selectTrack(chosen.languageCode);
   }
 
   if ((!posted || !announced) && attempt < 40) {
@@ -274,14 +316,41 @@ function tick(attempt: number): void {
   }
 }
 
+// Dual-sub English: retry fetching until the pot URL is available and the
+// translation comes back (it can be briefly empty right after the pot appears).
+function englishTick(attempt: number): void {
+  if (!wantEnglish || gotEn) return;
+  void fetchEnglish();
+  if (attempt < 40) {
+    enTimer = window.setTimeout(() => englishTick(attempt + 1), 500);
+  }
+}
+
+function maybeFetchEnglish(): void {
+  if (!wantEnglish || gotEn) return;
+  clearTimeout(enTimer);
+  englishTick(0);
+}
+
 function restart(): void {
   clearTimeout(timer);
+  clearTimeout(enTimer);
   announced = false;
   chosen = null;
   posted = false;
+  gotEn = false;
+  potUrl = null;
+  wantEnglish = false;
   post({ type: NAV_MSG, videoId: currentVideoId() });
   tick(0);
 }
+
+// The content script asks for English when dual-sub mode is on.
+window.addEventListener('message', (ev: MessageEvent) => {
+  if (ev.source !== window || ev.data?.type !== WANT_ENGLISH_MSG) return;
+  wantEnglish = true;
+  maybeFetchEnglish();
+});
 
 restart();
 document.addEventListener('yt-navigate-finish', restart);

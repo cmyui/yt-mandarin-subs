@@ -9,6 +9,7 @@ import { hskLevel } from './hsk';
 import { cardinalReading, digitReading, isNumeric } from './numbers';
 import { getOverride } from './overrides';
 import { freqLoaded, wordLogProb } from './freq';
+import { getModes } from './modes';
 
 export interface RenderCue {
   startMs: number;
@@ -24,12 +25,15 @@ const HAN_RE = /[㐀-鿿]/; // CJK ideographs
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
 
 let cues: RenderCue[] = [];
+let enCues: RenderCue[] = []; // English translation cues (dual-sub), own timing
 let overlayEl: HTMLDivElement | null = null;
 let lineEl: HTMLDivElement | null = null;
+let enEl: HTMLDivElement | null = null;
 let tooltipEl: HTMLDivElement | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let running = false;
 let currentIdx = -1;
+let currentEnIdx = -1;
 
 function getPlayer(): HTMLElement | null {
   return (
@@ -54,7 +58,7 @@ function ensureStyle(): void {
     .ytp-caption-window-container { display: none !important; }
     #${OVERLAY_ID} {
       position: absolute; left: 0; right: 0; bottom: 2.5%;
-      display: flex; justify-content: center;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
       padding: 0 6%; box-sizing: border-box;
       pointer-events: none; z-index: 40; text-align: center;
       transition: bottom 0.15s ease;
@@ -74,12 +78,30 @@ function ensureStyle(): void {
     }
     #${OVERLAY_ID} .mss-word {
       pointer-events: auto; cursor: pointer; border-radius: 3px;
+      /* Reserve the underline's space on every word so underlined (unknown)
+         words don't sit shifted relative to known ones — noticeable with pinyin. */
+      border-bottom: 1.5px solid transparent;
       transition: background 0.1s;
     }
     /* Unknown words are underlined as "to learn"; known words render plainly. */
-    #${OVERLAY_ID} .mss-word.mss-new { border-bottom: 1.5px solid rgba(130,190,255,0.75); }
+    #${OVERLAY_ID} .mss-word.mss-new { border-bottom-color: rgba(130,190,255,0.75); }
     #${OVERLAY_ID} .mss-word.mss-num { cursor: help; }
     #${OVERLAY_ID} .mss-word:hover { background: rgba(120,180,255,0.35); }
+    /* Pinyin mode: pinyin stacked above each word (inline gloss). */
+    #${OVERLAY_ID} .mss-word.mss-has-py { display: inline-flex; flex-direction: column; align-items: center; vertical-align: bottom; }
+    #${OVERLAY_ID} .mss-py { font-size: 0.5em; line-height: 1.15; font-weight: 400; color: #cfe6ff; white-space: nowrap; }
+    /* Listening mode: blur words you already know; hover to reveal. */
+    #${OVERLAY_ID} .mss-word.mss-blur { filter: blur(5px); transition: filter 0.12s; }
+    #${OVERLAY_ID} .mss-word.mss-blur:hover { filter: none; }
+    /* Dual-sub: English translation line below the Chinese. */
+    #${OVERLAY_ID} .mss-en {
+      display: inline-block; max-width: 100%; margin-top: 4px;
+      background: rgba(8,8,8,0.7); color: #e6e6e6;
+      padding: 0.1em 0.5em; border-radius: 5px;
+      font-size: 0.62em; line-height: 1.3; font-weight: 400;
+      text-shadow: 0 1px 2px rgba(0,0,0,0.6);
+    }
+    #${OVERLAY_ID} .mss-en.mss-hidden { display: none; }
     #${TOOLTIP_ID} {
       position: absolute; z-index: 60; display: none;
       max-width: 340px; text-align: left; pointer-events: none;
@@ -115,6 +137,7 @@ function ensureOverlay(): boolean {
   if (existing && existing.isConnected) {
     overlayEl = existing;
     lineEl = existing.querySelector<HTMLDivElement>('.mss-line');
+    enEl = existing.querySelector<HTMLDivElement>('.mss-en');
   } else {
     overlayEl = document.createElement('div');
     overlayEl.id = OVERLAY_ID;
@@ -122,8 +145,12 @@ function ensureOverlay(): boolean {
     lineEl = document.createElement('div');
     lineEl.className = 'mss-line';
     overlayEl.appendChild(lineEl);
+    enEl = document.createElement('div');
+    enEl.className = 'mss-en mss-hidden';
+    overlayEl.appendChild(enEl);
     player.appendChild(overlayEl);
     currentIdx = -1; // fresh element: force the next frame to re-render
+    currentEnIdx = -1;
   }
 
   tooltipEl = document.getElementById(TOOLTIP_ID) as HTMLDivElement | null;
@@ -210,6 +237,43 @@ function pickEntry(entries: DictEntry[], syllable?: string): DictEntry {
   return rankEntries(candidates)[0];
 }
 
+// Pinyin for a reduplication, sized to the actual token: cycle the doubled
+// form's syllables so the syllable count matches the character count — 哈哈哈 →
+// "hā hā hā", 谢谢谢谢 → "xiè xie xiè xie" (which also preserves the tone pattern).
+function repeatRunPinyin(word: string): string | null {
+  const chars = [...word];
+  if (chars.length < 2 || !chars.every((c) => c === chars[0])) return null;
+  const doubled = lookup(chars[0] + chars[0]);
+  let sylls: string[] = [];
+  if (doubled && doubled.length > 0) {
+    sylls = pinyinNumToDiacritic(rankEntries(doubled)[0].pinyin).split(/\s+/).filter(Boolean);
+  } else {
+    const single = lookup(chars[0]);
+    if (single && single.length > 0) sylls = [pinyinNumToDiacritic(pickEntry(single).pinyin)];
+  }
+  if (sylls.length === 0) return null;
+  return chars.map((_, i) => sylls[i % sylls.length]).join(' ');
+}
+
+// Word-level pinyin (tone marks) for the inline-gloss / pinyin mode.
+function wordPinyin(word: string): string {
+  const ov = getOverride(word);
+  if (ov) return ov.pinyin;
+  const rr = repeatRunPinyin(word);
+  if (rr) return rr;
+  const chars = [...word];
+  const entries = lookup(word);
+  if (entries && entries.length > 0) return pinyinNumToDiacritic(rankEntries(entries)[0].pinyin);
+  if (chars.length > 1) {
+    const parts = chars.map((c) => {
+      const ce = lookup(c);
+      return ce ? pinyinNumToDiacritic(pickEntry(ce).pinyin) : '';
+    });
+    if (parts.some((p) => p)) return parts.filter(Boolean).join(' ');
+  }
+  return '';
+}
+
 function buildWordTooltip(word: string): void {
   if (!tooltipEl) return;
   const chars = [...word];
@@ -239,6 +303,16 @@ function buildWordTooltip(word: string): void {
     // Curated primary reading/gloss for a high-frequency word.
     tooltipEl.appendChild(ttDiv('mss-tt-pinyin', wordOverride.pinyin));
     tooltipEl.appendChild(ttDiv('mss-tt-def', wordOverride.gloss));
+  } else if (isRepeatRun(word) && chars.length >= 2) {
+    // Reduplication: pinyin sized to the token (哈哈哈 → hā hā hā), meaning from
+    // the doubled form (哈哈 → "laughing out loud").
+    const rr = repeatRunPinyin(word);
+    if (rr) tooltipEl.appendChild(ttDiv('mss-tt-pinyin', rr));
+    const e = entries?.[0];
+    if (e) tooltipEl.appendChild(ttDiv('mss-tt-def', cleanGloss(e.defs.join('; '))));
+    else if (!rr) {
+      tooltipEl.appendChild(ttDiv('mss-tt-muted', isLoaded() ? 'no dictionary entry' : 'loading dictionary…'));
+    }
   } else if (entries && entries.length > 0) {
     for (const e of rankEntries(entries)) {
       tooltipEl.appendChild(ttDiv('mss-tt-pinyin', pinyinNumToDiacritic(e.pinyin)));
@@ -453,11 +527,24 @@ function segmentLine(text: string): Token[] {
 // Render a line as a mix of hoverable word spans (Chinese) and plain text.
 function renderLine(container: HTMLElement, text: string): void {
   container.textContent = '';
+  const modes = getModes();
   for (const { segment, isWordLike } of segmentLine(text)) {
     if (isWordLike && HAN_RE.test(segment)) {
       const span = document.createElement('span');
-      span.className = isKnown(segment) ? 'mss-word' : 'mss-word mss-new';
-      span.textContent = segment;
+      const known = isKnown(segment);
+      let cls = known ? 'mss-word' : 'mss-word mss-new';
+      if (modes.blurKnown && known) cls += ' mss-blur';
+      span.className = cls;
+      if (modes.pinyin) {
+        span.classList.add('mss-has-py');
+        const py = document.createElement('span');
+        py.className = 'mss-py';
+        py.textContent = wordPinyin(segment);
+        span.appendChild(py);
+        span.appendChild(document.createTextNode(segment));
+      } else {
+        span.textContent = segment;
+      }
       span.addEventListener('mouseenter', () => showTooltip(segment, span));
       span.addEventListener('mouseleave', hideTooltip);
       span.addEventListener('click', () => {
@@ -479,10 +566,10 @@ function renderLine(container: HTMLElement, text: string): void {
   }
 }
 
-function activeCueIndex(tMs: number): number {
+function activeCueIndexIn(arr: RenderCue[], tMs: number): number {
   let found = -1;
-  for (let i = 0; i < cues.length; i++) {
-    const c = cues[i];
+  for (let i = 0; i < arr.length; i++) {
+    const c = arr[i];
     if (c.startMs <= tMs && tMs < c.endMs) found = i;
     else if (c.startMs > tMs) break;
   }
@@ -495,8 +582,12 @@ function loop(): void {
     ensureOverlay();
   }
   const video = getVideo();
-  if (overlayEl && lineEl && video && cues.length) {
-    const idx = activeCueIndex(video.currentTime * 1000);
+  if (overlayEl && lineEl && video) {
+    const modes = getModes();
+    const tMs = video.currentTime * 1000;
+
+    // Chinese line
+    const idx = cues.length ? activeCueIndexIn(cues, tMs) : -1;
     if (idx !== currentIdx) {
       currentIdx = idx;
       hideTooltip();
@@ -504,6 +595,27 @@ function loop(): void {
       if (text) renderLine(lineEl, text);
       else lineEl.textContent = '';
       overlayEl.classList.toggle('mss-hidden', text.length === 0);
+    }
+
+    // English line (dual-sub), matched to playback by its own timestamps.
+    if (enEl) {
+      if (!modes.english) {
+        // Mode off: hide explicitly. The index-diff below can't catch this when
+        // currentEnIdx is already -1 (e.g. right after a mode-change re-render).
+        if (!enEl.classList.contains('mss-hidden')) {
+          enEl.classList.add('mss-hidden');
+          enEl.textContent = '';
+        }
+        currentEnIdx = -1;
+      } else {
+        const enIdx = enCues.length ? activeCueIndexIn(enCues, tMs) : -1;
+        if (enIdx !== currentEnIdx) {
+          currentEnIdx = enIdx;
+          const enText = enIdx >= 0 ? enCues[enIdx].text : '';
+          enEl.textContent = enText;
+          enEl.classList.toggle('mss-hidden', enText.length === 0);
+        }
+      }
     }
   }
   requestAnimationFrame(loop);
@@ -523,16 +635,30 @@ export function setCues(next: RenderCue[]): void {
   }
 }
 
+// English translation cues for dual-sub mode (matched to playback by their own
+// timestamps, independent of the Chinese cue boundaries).
+export function setEnglishCues(next: RenderCue[]): void {
+  enCues = next;
+  currentEnIdx = -1;
+}
+
 export function clearCues(): void {
   cues = [];
+  enCues = [];
   currentIdx = -1;
+  currentEnIdx = -1;
   if (lineEl) lineEl.textContent = '';
+  if (enEl) {
+    enEl.textContent = '';
+    enEl.classList.add('mss-hidden');
+  }
   hideTooltip();
   overlayEl?.classList.add('mss-hidden');
 }
 
 // Force the current line to re-render on the next frame (e.g. after the known
-// set changes) so word highlighting reflects the new state.
+// set or display modes change) so highlighting/pinyin/blur reflect the new state.
 export function rerenderCurrent(): void {
   currentIdx = -1;
+  currentEnIdx = -1;
 }

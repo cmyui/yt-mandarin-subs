@@ -7,17 +7,30 @@ const KEY = 'knownWords';
 
 let known = new Set<string>();
 
+// A reduplication is tracked as its doubled form: 谢谢, 谢谢谢, 谢谢谢谢 are all the
+// same "known" word (谢谢), so marking any length known marks them all. A single
+// character (谢) stays itself. Matches how reduplications are glossed.
+function canonical(word: string): string {
+  const chars = [...word];
+  return chars.length >= 2 && chars.every((c) => c === chars[0]) ? chars[0] + chars[0] : word;
+}
+
 export async function initKnown(): Promise<void> {
   const res = await chrome.storage.local.get([KEY]);
-  known = new Set<string>(res[KEY] ?? []);
+  // Canonicalize on load so any pre-existing >2 repeats collapse/dedupe.
+  known = new Set<string>((res[KEY] ?? []).map(canonical));
 }
 
 export function isKnown(word: string): boolean {
-  return known.has(word);
+  return known.has(canonical(word));
 }
 
 export function knownCount(): number {
   return known.size;
+}
+
+export function getKnownWords(): string[] {
+  return [...known];
 }
 
 function persist(): Promise<void> {
@@ -26,9 +39,10 @@ function persist(): Promise<void> {
 
 // Toggle a word's known state. Returns the new state (true = now known).
 export async function toggleKnown(word: string): Promise<boolean> {
-  if (known.has(word)) known.delete(word);
-  else known.add(word);
-  const nowKnown = known.has(word);
+  const w = canonical(word);
+  if (known.has(w)) known.delete(w);
+  else known.add(w);
+  const nowKnown = known.has(w);
   await persist();
   return nowKnown;
 }
