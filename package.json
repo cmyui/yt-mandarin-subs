@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node build.mjs",
     "watch": "node build.mjs --watch",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "eval": "node scripts/eval.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.0",

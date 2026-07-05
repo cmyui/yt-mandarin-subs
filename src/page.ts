@@ -12,7 +12,7 @@
 // yet, so its lazy timedtext request fires and we can capture the pot; this
 // doesn't change the selected track or the CC button. Net: YouTube's CC button
 // stays the user's — CC on ⇒ our overlay, CC off ⇒ nothing.
-export {};
+import { parseJson3, type Cue } from './json3';
 
 const CUES_MSG = 'YT_MANDARIN_SUBS/CUES';
 const ENGLISH_MSG = 'YT_MANDARIN_SUBS/ENGLISH';
@@ -36,11 +36,6 @@ interface CaptionTrack {
   name?: { simpleText?: string; runs?: { text: string }[] };
 }
 
-interface Cue {
-  startMs: number;
-  endMs: number;
-  text: string;
-}
 
 interface YTPlayer extends HTMLElement {
   getPlayerResponse?: () => any;
@@ -87,28 +82,6 @@ function pickChineseTrack(tracks: CaptionTrack[]): CaptionTrack | null {
     zh.find((t) => t.kind !== 'asr') ??
     zh[0]
   );
-}
-
-function parseJson3(body: string): Cue[] {
-  const data = JSON.parse(body);
-  const raw: { startMs: number; durMs: number; text: string }[] = (data.events ?? [])
-    .filter((e: any) => Array.isArray(e.segs))
-    .map((e: any) => ({
-      startMs: e.tStartMs ?? 0,
-      durMs: e.dDurationMs ?? 0,
-      text: e.segs
-        .map((s: any) => s.utf8 ?? '')
-        .join('')
-        .replace(/\n/g, ' ')
-        .trim(),
-    }))
-    .filter((c: { text: string }) => c.text.length > 0);
-  raw.sort((a, b) => a.startMs - b.startMs);
-  return raw.map((c, i) => ({
-    startMs: c.startMs,
-    endMs: c.durMs > 0 ? c.startMs + c.durMs : (raw[i + 1]?.startMs ?? c.startMs + 4000),
-    text: c.text,
-  }));
 }
 
 // --- Pot capture. Remember a pot-bearing timedtext URL for the current video
