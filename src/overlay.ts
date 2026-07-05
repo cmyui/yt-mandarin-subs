@@ -32,6 +32,7 @@ let enEl: HTMLDivElement | null = null;
 let tooltipEl: HTMLDivElement | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let running = false;
+let enabled = false; // overlay visible? (Chinese video + CC on)
 let currentIdx = -1;
 let currentEnIdx = -1;
 
@@ -55,7 +56,9 @@ function ensureStyle(): void {
   const s = document.createElement('style');
   s.id = STYLE_ID;
   s.textContent = `
-    .ytp-caption-window-container { display: none !important; }
+    /* Hide YouTube's native captions only on Chinese videos we're handling, so
+       normal YouTube CC still works on videos without a Chinese track. */
+    html.mss-hide-native .ytp-caption-window-container { display: none !important; }
     #${OVERLAY_ID} {
       position: absolute; left: 0; right: 0; bottom: 2.5%;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -583,6 +586,13 @@ function loop(): void {
   }
   const video = getVideo();
   if (overlayEl && lineEl && video) {
+    if (!enabled) {
+      // CC off (or not a Chinese video): keep everything hidden.
+      overlayEl.classList.add('mss-hidden');
+      enEl?.classList.add('mss-hidden');
+      requestAnimationFrame(loop);
+      return;
+    }
     const modes = getModes();
     const tMs = video.currentTime * 1000;
 
@@ -640,6 +650,30 @@ export function setCues(next: RenderCue[]): void {
 export function setEnglishCues(next: RenderCue[]): void {
   enCues = next;
   currentEnIdx = -1;
+}
+
+// Reflect YouTube's caption state: hide native captions on Chinese videos we
+// handle, and show our overlay only when the CC button is on. `applies` = the
+// video has a Chinese track.
+export function applyState(applies: boolean, ccOn: boolean): void {
+  ensureStyle();
+  document.documentElement.classList.toggle('mss-hide-native', applies);
+  const on = applies && ccOn;
+  if (on !== enabled) {
+    enabled = on;
+    if (!enabled) {
+      overlayEl?.classList.add('mss-hidden');
+      enEl?.classList.add('mss-hidden');
+      hideTooltip();
+    } else {
+      currentIdx = -1;
+      currentEnIdx = -1;
+    }
+  }
+  if (!running) {
+    running = true;
+    requestAnimationFrame(loop);
+  }
 }
 
 export function clearCues(): void {
