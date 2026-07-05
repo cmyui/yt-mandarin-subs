@@ -185,15 +185,17 @@ function ttDiv(cls: string, text: string): HTMLDivElement {
   return d;
 }
 
-// Trim CC-CEDICT editorial noise so the actual translation leads: drop pinyin
-// cross-refs ([ta1 ri4]), parentheticals that cite Chinese or run long
-// (etymology/usage prose), classifier notations (CL:...), and leading usage
-// notes — while keeping short, useful tags like "(fig.)" or "(of a river)".
-// Falls back to the original if cleaning would leave nothing (e.g. a word whose
-// whole definition is a parenthetical grammatical note).
+// Trim CC-CEDICT editorial noise so the actual translation leads: collapse the
+// traditional|simplified notation to just the simplified form (騰衝市|腾冲市 →
+// 腾冲市), drop pinyin cross-refs ([ta1 ri4]), parentheticals that cite Chinese
+// or run long (etymology/usage prose), classifier notations (CL:...), and
+// leading usage notes — while keeping short, useful tags like "(fig.)" or
+// "(of a river)". Falls back to the original if cleaning would leave nothing
+// (e.g. a word whose whole definition is a parenthetical grammatical note).
 function cleanGloss(text: string): string {
   const cleaned = text
     .replace(/\[[^\]]*\]/g, '')
+    .replace(/[一-鿿]+\|([一-鿿]+)/g, '$1') // trad|simp headword ref → simplified
     .replace(/\([^)]*[一-鿿][^)]*\)/g, '')
     .replace(/\([^)]{25,}\)/g, '')
     .replace(/\bCL:[^;]*/g, '')
@@ -238,6 +240,29 @@ function pickEntry(entries: DictEntry[], syllable?: string): DictEntry {
     if (matches.length > 0) candidates = matches;
   }
   return rankEntries(candidates)[0];
+}
+
+// A CC-CEDICT entry can be a pure cross-reference — "see X", "variant of X",
+// "abbr. for X" — where the gloss carries no meaning of its own but points at
+// another headword (腾冲 → "see 腾冲市"). Resolve one hop: look the target up and
+// use its real definition instead of the redirect. Assumes cleanGloss has
+// already collapsed traditional|simplified to the simplified form.
+const XREF_RE = /^(?:see(?: also)?|variant of|old variant of|abbr\.(?: for)?|used in)\s+([一-鿿]+)$/i;
+
+function resolveGloss(gloss: string): string {
+  const m = XREF_RE.exec(gloss);
+  if (!m) return gloss;
+  const target = lookup(m[1]);
+  if (!target || target.length === 0) return gloss;
+  const resolved = cleanGloss(rankEntries(target)[0].defs.join('; '));
+  // Only substitute a real definition — not another bare redirect or nothing —
+  // so we never chase a chain or blank out the tooltip.
+  return resolved && !XREF_RE.test(resolved) ? resolved : gloss;
+}
+
+// Cleaned, cross-reference-resolved gloss ready for display.
+function displayGloss(defs: string[]): string {
+  return resolveGloss(cleanGloss(defs.join('; ')));
 }
 
 // Pinyin for a reduplication, sized to the actual token: cycle the doubled
@@ -319,7 +344,7 @@ function buildWordTooltip(word: string): void {
   } else if (entries && entries.length > 0) {
     for (const e of rankEntries(entries)) {
       tooltipEl.appendChild(ttDiv('mss-tt-pinyin', pinyinNumToDiacritic(e.pinyin)));
-      tooltipEl.appendChild(ttDiv('mss-tt-def', cleanGloss(e.defs.join('; '))));
+      tooltipEl.appendChild(ttDiv('mss-tt-def', displayGloss(e.defs)));
     }
   } else if (!isLoaded()) {
     tooltipEl.appendChild(ttDiv('mss-tt-muted', 'loading dictionary…'));
@@ -357,7 +382,7 @@ function buildWordTooltip(word: string): void {
         const b = document.createElement('b');
         b.textContent = `${ch} ${pinyinNumToDiacritic(entry.pinyin)}`;
         row.appendChild(b);
-        row.appendChild(document.createTextNode(` · ${cleanGloss(entry.defs.slice(0, 2).join('; '))}`));
+        row.appendChild(document.createTextNode(` · ${displayGloss(entry.defs.slice(0, 2))}`));
       } else {
         row.textContent = `${ch} · (no entry)`;
       }
