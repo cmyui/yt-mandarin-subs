@@ -1,13 +1,17 @@
 // Runs in the page's JS world (world: "MAIN"). Owns the data pipeline and
 // observes YouTube's caption on/off state so the content script can mirror it.
 //
-// Design: we do NOT manipulate the player's caption track (no force-load, no
-// disable). Instead we (a) capture a pot-bearing timedtext URL from whatever
-// request the player makes when captions are on, (b) refetch the Chinese (and,
-// for dual-sub, English) via that URL — the pot is per-video and valid for a
-// refetch/translation — and (c) poll the player's caption on/off state and post
-// it. This keeps YouTube's CC button entirely the user's: CC on ⇒ our overlay,
-// CC off ⇒ nothing, and we never fight or persist a caption state.
+// Design: we leave the user's caption choice alone — we never change which
+// track is selected, toggle the CC button, or persist a caption state. Instead
+// we (a) capture a pot-bearing timedtext URL from whatever request the player
+// makes when captions are on, (b) refetch the Chinese (and, for dual-sub,
+// English) via that URL — the pot is per-video and valid for a refetch /
+// translation — and (c) poll the player's caption on/off state and post it.
+// The only nudge we make is asking the player to reload the *current* track
+// (setOption('captions','reload')) when captions are on but it hasn't fetched
+// yet, so its lazy timedtext request fires and we can capture the pot; this
+// doesn't change the selected track or the CC button. Net: YouTube's CC button
+// stays the user's — CC on ⇒ our overlay, CC off ⇒ nothing.
 export {};
 
 const CUES_MSG = 'YT_MANDARIN_SUBS/CUES';
@@ -23,8 +27,10 @@ function log(...args: unknown[]): void {
   console.log(TAG, TAG_STYLE, '', ...args);
 }
 
+// Note: the player-response track also carries a `baseUrl`, but we deliberately
+// don't use it — it lacks a valid pot and returns an empty body (see fetchViaPot
+// / the README's pot notes). We only need the languageCode + label here.
 interface CaptionTrack {
-  baseUrl: string;
   languageCode: string;
   kind?: string;
   name?: { simpleText?: string; runs?: { text: string }[] };
