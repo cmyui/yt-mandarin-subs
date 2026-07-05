@@ -78,10 +78,13 @@ function ensureStyle(): void {
     }
     #${OVERLAY_ID} .mss-word {
       pointer-events: auto; cursor: pointer; border-radius: 3px;
+      /* Reserve the underline's space on every word so underlined (unknown)
+         words don't sit shifted relative to known ones — noticeable with pinyin. */
+      border-bottom: 1.5px solid transparent;
       transition: background 0.1s;
     }
     /* Unknown words are underlined as "to learn"; known words render plainly. */
-    #${OVERLAY_ID} .mss-word.mss-new { border-bottom: 1.5px solid rgba(130,190,255,0.75); }
+    #${OVERLAY_ID} .mss-word.mss-new { border-bottom-color: rgba(130,190,255,0.75); }
     #${OVERLAY_ID} .mss-word.mss-num { cursor: help; }
     #${OVERLAY_ID} .mss-word:hover { background: rgba(120,180,255,0.35); }
     /* Pinyin mode: pinyin stacked above each word (inline gloss). */
