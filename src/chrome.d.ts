@@ -2,7 +2,16 @@
 // the full @types/chrome dependency).
 declare const chrome: {
   runtime: {
+    id?: string;
     getURL(path: string): string;
+    sendMessage(message: any): Promise<any>;
+    onMessage: {
+      addListener(
+        cb: (message: any, sender: { tab?: { id?: number } }, sendResponse: (r?: any) => void) => void,
+      ): void;
+    };
+    onInstalled: { addListener(cb: () => void): void };
+    onStartup: { addListener(cb: () => void): void };
   };
   storage: {
     local: {
@@ -17,5 +26,8 @@ declare const chrome: {
         ) => void,
       ): void;
     };
+  };
+  action: {
+    setIcon(details: { tabId?: number; imageData?: Record<number, ImageData> }): void;
   };
 };

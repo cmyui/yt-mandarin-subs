@@ -11,7 +11,7 @@ cpSync('assets/hsk.tsv', 'dist/hsk.tsv');
 cpSync('assets/freq.tsv', 'dist/freq.tsv');
 
 const options = {
-  entryPoints: ['src/content.ts', 'src/page.ts', 'src/popup.ts'],
+  entryPoints: ['src/content.ts', 'src/page.ts', 'src/popup.ts', 'src/background.ts'],
   bundle: true,
   format: 'iife',
   target: 'chrome120',
