@@ -1,31 +1,40 @@
 # YT Mandarin Subs
 
-A Chrome extension for learning Mandarin from YouTube: it extracts the video's
-Chinese subtitle track and (eventually) re-renders it as smart subtitles —
-word-segmented, glossed with pinyin/definitions, and adapted to your
-vocabulary level.
+A Chrome extension for learning Mandarin from YouTube: it takes a video's
+Chinese caption track and re-renders it as smart subtitles — word-segmented,
+glossed with pinyin/definitions, and adapted to your vocabulary level.
 
-## Status: Milestone 4
+## What it does
 
-Renders the chosen Chinese caption track as a word-segmented overlay synced to
-playback, with pinyin + CC-CEDICT hover tooltips. Lines are segmented by a
-**frequency-weighted (Viterbi) segmenter** (so 公交车 stays "bus", and 有一点点 →
-有 / 一点点 rather than stranding a 点), and the tooltip
-shows the word meaning plus a **per-character breakdown** (公 public / 交 hand
-over / 车 vehicle). **Unknown words are underlined as things to learn; clicking a
-word toggles it known/unknown.** A popup seeds the
-known set from an HSK level so you don't mark thousands of words by hand. The
-known set persists in `chrome.storage.local` and re-renders live. Tooltips also
-show the word's HSK level, and numbers (255, 2020, 3.5) get a computed Chinese
-reading — cardinal (二百五十五) plus digit-by-digit (二五五) for years/IDs.
+- **Word-segmented overlay** synced to playback, replacing YouTube's native
+  Chinese captions. Lines are segmented by a **frequency-weighted (Viterbi)
+  segmenter** (so 公交车 stays "bus", and 有一点点 → 有 / 一点点 rather than
+  stranding a 点).
+- **Hover tooltips** with pinyin + CC-CEDICT definitions, the word's HSK level,
+  and a **per-character breakdown** (公交车 → 公 public / 交 hand over / 车
+  vehicle). Numbers (255, 2020, 3.5) get a computed Chinese reading — cardinal
+  (二百五十五) plus digit-by-digit (二〇二〇) for years/IDs.
+- **Known-word tracking.** Unknown words are underlined as things to learn;
+  click a word to toggle it known/unknown. The set persists in
+  `chrome.storage.local` and re-renders live. A popup seeds the known set from an
+  HSK level so you don't mark thousands of words by hand.
+- **Display modes** (toggled from the popup): pinyin above each word, an English
+  dual-sub line, and a "listening" mode that blurs words you already know
+  (hover to reveal). Plus **Anki TSV export** of your known words.
+- **CC-button driven.** Your CC button stays yours: turn captions on and our
+  overlay appears; turn them off and it's gone. On videos without a Chinese
+  track, normal YouTube captions work untouched.
+- **Per-tab toolbar icon.** A 文 glyph that's vivid blue when the overlay is
+  active on the current tab, and gray otherwise.
 
 ## Roadmap
 
 1. ~~Caption-track extraction → transcript in console~~
 2. ~~Custom subtitle overlay synced to playback~~
 3. ~~Word segmentation + CC-CEDICT hover tooltips with pinyin~~
-4. ~~Known-word tracking: highlighting, click-to-mark, HSK-level seeding~~ (this milestone)
-5. Modes: inline gloss / dual-sub / blur-known-lines; Anki export
+4. ~~Known-word tracking: highlighting, click-to-mark, HSK-level seeding~~
+5. ~~Modes: inline gloss / dual-sub / blur-known-lines; Anki export~~
+6. ~~CC-button-driven overlay (no track manipulation) + per-tab toolbar icon~~
 
 ## Known words & HSK
 
@@ -33,6 +42,8 @@ Click any word in the overlay to toggle whether you "know" it — known words dr
 their underline and stop being flagged. The set lives in `chrome.storage.local`.
 The toolbar popup (`popup.html`) shows the count and seeds the set from an HSK
 level; changes propagate to the content script via `chrome.storage.onChanged`.
+Reduplications collapse to their doubled form for tracking (谢谢, 谢谢谢, 谢谢谢谢
+are all the same known word 谢谢).
 
 `assets/hsk.tsv` (`word<TAB>level`) uses the new HSK 3.0 levels (1–6, plus 7 for
 the combined 7–9 band). Regenerate from the
@@ -83,52 +94,69 @@ npm run check    # typecheck only
 2. Open `chrome://extensions`.
 3. Toggle **Developer mode** on (top right).
 4. Click **Load unpacked** and select this project's `dist/` folder.
-5. Open a YouTube video that has a real Chinese caption track and watch the
-   Console. Verified test video:
+5. Open a YouTube video with a real Chinese caption track and make sure the CC
+   button is on. The native Chinese captions are replaced by our overlay; the
+   toolbar 文 icon turns blue. Verified test video:
    **https://www.youtube.com/watch?v=LcUoiBwG-OA** ("Learn Chinese Through
    Vlogs" — has human `zh` + `zh-Hans` tracks).
-6. Open DevTools (Cmd+Option+J) and filter the Console by `MandarinSubs`.
-   You should see the chosen track and the first cues of the transcript.
-
-Captions will briefly turn on in the player — that's expected: the extension
-enables a track on purpose (see below).
 
 After editing code: `npm run build`, click the reload icon on the extension's
-card in `chrome://extensions`, then refresh the YouTube tab.
+card in `chrome://extensions`, then refresh the YouTube tab (an already-open tab
+keeps the old content script until it's refreshed).
 
 ## How it works
 
-- `src/page.ts` runs in the page's JS world (`"world": "MAIN"`) and owns the
-  data pipeline: read the caption-track list, make the player load the chosen
-  `zh*` track, **intercept the player's own caption response**, parse it, and
-  post cues to the content script. Re-fires on `yt-navigate-finish` (YouTube is
-  an SPA).
-- `src/content.ts` runs in the extension's **isolated world** and is a thin
-  renderer: it receives cues and draws the overlay (`src/overlay.ts`).
+- **`src/page.ts`** runs in the page's JS world (`"world": "MAIN"`) and owns the
+  data pipeline. It reads the caption-track list from the player response, then
+  — without changing the selected track or toggling CC — captures the
+  pot-bearing `timedtext` URL from the player's own request, **refetches** the
+  Chinese track (and, for dual-sub, an English translation) as `json3`, and
+  posts the parsed cues to the content script. It also polls the player's
+  caption on/off state and posts it. Re-fires on `yt-navigate-finish` (YouTube
+  is an SPA).
+- **`src/content.ts`** runs in the extension's **isolated world** and is a thin
+  renderer: it receives cues + caption state, loads the bundled data
+  (dictionary / HSK / frequencies) and the known-word set, draws the overlay
+  (`src/overlay.ts`), and reports the active state to the background worker.
+- **`src/background.ts`** is the service worker: it sets the per-tab toolbar
+  icon (blue = overlay active, gray = not) from static PNG glyph icons in
+  `assets/icons/`.
 
-### The Proof-of-Origin Token (pot) — and why we don't refetch
+### The Proof-of-Origin Token (pot), and how we get the captions
 
-YouTube gates `/api/timedtext` behind a **Proof-of-Origin Token**. Two dead ends
-we hit before landing on the current design:
+YouTube gates `/api/timedtext` behind a **Proof-of-Origin Token**. The `baseUrl`
+in the player response has no usable pot and returns an **empty body**. What
+works is capturing the pot-bearing URL from the player's *own* timedtext request
+and **refetching** it from the MAIN world — the pot is per-video and validates a
+refetch (this is also how we get the English dual-sub track, via `&tlang=en`
+machine translation). So `page.ts`:
 
-1. Fetching the `baseUrl` from the player response (no pot) → HTTP 200, **empty
-   body**.
-2. Capturing the pot-bearing URL the player uses and **refetching** it — even
-   from the same MAIN world — also returns an **empty body**. The request is
-   effectively single-use / bound to the player's own request context; a replay
-   doesn't validate.
+1. Hooks `fetch`/`XMLHttpRequest` at `document_start`, before the player runs,
+   to capture any `timedtext` URL for the current video's `v=`.
+2. Refetches that URL as `json3` for the chosen `zh*` track (and `tlang=en` for
+   dual-sub), guarding against re-entrancy — our own refetch would otherwise
+   trip the same hook.
 
-What does work: the player's *own* caption request succeeds (its captions
-render). So `page.ts`:
-
-1. Hooks `fetch`/`XMLHttpRequest` at `document_start`, before the player runs.
-2. Makes the player load the chosen track via the player API (`setOption`),
-   which fires the player's own `timedtext` request (this is why captions flash
-   on).
-3. Clones the **response** to that request (filtered to the current video's
-   `v=` and the chosen track's `lang`/`tlang`) and parses the json3 body. No
-   refetch, so the empty-body failure can't happen.
+The catch: the player fetches the timedtext **lazily** — only when it first
+renders a native caption during playback — so on a fresh open there may be no
+request to capture yet, leaving the icon blue but no subtitles. When captions
+are on but we haven't captured a pot URL, we nudge the player to reload the
+*current* track (`setOption('captions', 'reload', true)`), which fires its
+timedtext request without changing the selected track or the CC button.
 
 Note: much native Chinese content (e.g. CCTV uploads) burns subtitles into the
 video and ships only an English soft track — those can't work here. Pick videos
 with a real `zh`/`zh-Hans` track.
+
+## Licenses & attribution
+
+The bundled data files carry their own upstream licenses:
+
+- **CC-CEDICT** (`assets/cedict.tsv`) — [CC-BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/),
+  © MDBG. Redistributed here in a compacted TSV form.
+- **jieba** `dict.txt` word frequencies (`assets/freq.tsv`) — MIT, © Sun Junyi.
+- **complete-hsk-vocabulary** (`assets/hsk.tsv`) — see the
+  [upstream repo](https://github.com/drkameleon/complete-hsk-vocabulary) for its
+  license.
+
+A code license for the extension itself hasn't been chosen yet.
