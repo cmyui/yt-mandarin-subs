@@ -1,0 +1,54 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      :root { color-scheme: light dark; }
+      body {
+        width: 280px; margin: 0; padding: 14px 16px;
+        font-family: -apple-system, system-ui, "Segoe UI", sans-serif;
+        font-size: 13px; line-height: 1.4;
+        background: #1c1c1e; color: #f2f2f2;
+      }
+      h1 { font-size: 15px; margin: 0 0 10px; }
+      .count { margin-bottom: 12px; color: #ccc; }
+      .count b { color: #8fd0ff; font-size: 15px; }
+      .label { color: #aaa; margin-bottom: 7px; }
+      .levels { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+      button {
+        font: inherit; cursor: pointer; border: none; border-radius: 6px;
+        padding: 7px 8px; background: #333; color: #f2f2f2; transition: background 0.1s;
+      }
+      button:hover { background: #3f3f42; }
+      .section { margin-bottom: 14px; }
+      .danger { background: #4a2626; width: 100%; }
+      .danger:hover { background: #5c2d2d; }
+      .status { min-height: 16px; color: #8fd0ff; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <h1>YT Mandarin Subs</h1>
+    <div class="count">Known words: <b id="count">…</b></div>
+
+    <div class="section">
+      <div class="label">Seed from HSK — marks all words up to a level as known:</div>
+      <div class="levels">
+        <button data-level="1">HSK 1</button>
+        <button data-level="2">HSK 2</button>
+        <button data-level="3">HSK 3</button>
+        <button data-level="4">HSK 4</button>
+        <button data-level="5">HSK 5</button>
+        <button data-level="6">HSK 6</button>
+        <button data-level="7">HSK 7–9</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <button id="reset" class="danger">Reset known words</button>
+    </div>
+
+    <div id="status" class="status"></div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>
