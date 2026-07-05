@@ -28,6 +28,6 @@ declare const chrome: {
     };
   };
   action: {
-    setIcon(details: { tabId?: number; imageData?: Record<number, ImageData> }): void;
+    setIcon(details: { tabId?: number; path?: Record<number, string> | string }): Promise<void>;
   };
 };

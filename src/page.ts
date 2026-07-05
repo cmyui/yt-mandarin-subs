@@ -164,28 +164,44 @@ XMLHttpRequest.prototype.open = function (method: string, url: string | URL, ...
 let chosen: CaptionTrack | null = null;
 let announced = false;
 let zhFetched = false;
+let zhInFlight = false;
 let gotEn = false;
+let enInFlight = false;
 let wantEnglish = false;
 let lastCcOn: boolean | null = null;
 let lastApplies: boolean | null = null;
 let timer: number | undefined;
 
+// The in-flight guards are load-bearing: fetchViaPot calls fetch() on a
+// timedtext URL, which trips our own fetch/XHR hooks below → maybeFetch() →
+// fetchZh() again. Setting the guard synchronously (before the await) makes the
+// re-entrant call bail instead of fanning out into an unbounded refetch storm.
 async function fetchZh(): Promise<void> {
-  if (zhFetched || !chosen || !potUrl) return;
-  const cues = await fetchViaPot(chosen.languageCode, null);
-  if (!cues) return;
-  zhFetched = true;
-  log(`fetched ${cues.length} cues — overlay ready.`);
-  post({ type: CUES_MSG, videoId: currentVideoId(), cues });
+  if (zhFetched || zhInFlight || !chosen || !potUrl) return;
+  zhInFlight = true;
+  try {
+    const cues = await fetchViaPot(chosen.languageCode, null);
+    if (!cues) return;
+    zhFetched = true;
+    log(`fetched ${cues.length} cues — overlay ready.`);
+    post({ type: CUES_MSG, videoId: currentVideoId(), cues });
+  } finally {
+    zhInFlight = false;
+  }
 }
 
 async function fetchEnglish(): Promise<void> {
-  if (gotEn || !wantEnglish || !chosen || !potUrl) return;
-  const cues = await fetchViaPot(chosen.languageCode, 'en');
-  if (!cues) return;
-  gotEn = true;
-  log(`fetched ${cues.length} English cues (auto-translated, dual-sub).`);
-  post({ type: ENGLISH_MSG, videoId: currentVideoId(), cues });
+  if (gotEn || enInFlight || !wantEnglish || !chosen || !potUrl) return;
+  enInFlight = true;
+  try {
+    const cues = await fetchViaPot(chosen.languageCode, 'en');
+    if (!cues) return;
+    gotEn = true;
+    log(`fetched ${cues.length} English cues (auto-translated, dual-sub).`);
+    post({ type: ENGLISH_MSG, videoId: currentVideoId(), cues });
+  } finally {
+    enInFlight = false;
+  }
 }
 
 function maybeFetch(): void {
@@ -241,7 +257,9 @@ function restart(): void {
   announced = false;
   chosen = null;
   zhFetched = false;
+  zhInFlight = false;
   gotEn = false;
+  enInFlight = false;
   wantEnglish = false;
   potUrl = null;
   lastCcOn = null;
