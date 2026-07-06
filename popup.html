@@ -41,16 +41,6 @@
   <body>
     <h1>YT Mandarin Subs</h1>
 
-    <div class="section" id="video" hidden>
-      <h2>This video</h2>
-      <div class="count">
-        You know <b id="v-pct">–</b> of the words spoken
-        (<span id="v-known">0</span>/<span id="v-unique">0</span> unique words)
-      </div>
-      <div class="label" id="v-label" hidden>Most frequent new words:</div>
-      <div id="v-words"></div>
-    </div>
-
     <div class="section modes">
       <h2>Display</h2>
       <label><input type="checkbox" id="mode-pinyin" /> Pinyin above words</label>
@@ -58,6 +48,21 @@
       <label><input type="checkbox" id="mode-blurKnown" /> Blur known words (listening)
         <span class="hint">hover a blurred word to reveal it</span>
       </label>
+    </div>
+
+    <!-- Hidden unless the active tab has a Chinese video loaded; the divider
+         lives inside so it hides along with the section. -->
+    <div id="video" hidden>
+      <hr />
+      <div class="section">
+        <h2>This video</h2>
+        <div class="count">
+          You know <b id="v-pct">–</b> of the words spoken
+          (<span id="v-known">0</span>/<span id="v-unique">0</span> unique words)
+        </div>
+        <div class="label" id="v-label" hidden>Most frequent new words:</div>
+        <div id="v-words"></div>
+      </div>
     </div>
 
     <hr />
