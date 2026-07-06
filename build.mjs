@@ -10,7 +10,8 @@ cpSync('assets/cedict.tsv', 'dist/cedict.tsv');
 cpSync('assets/hsk.tsv', 'dist/hsk.tsv');
 cpSync('assets/freq.tsv', 'dist/freq.tsv');
 cpSync('assets/icons', 'dist/icons', { recursive: true });
-cpSync('assets/anki/yt-mandarin-subs-starter.apkg', 'dist/yt-mandarin-subs-starter.apkg');
+// SQLite-as-WASM for the popup's .apkg export (loaded via chrome.runtime.getURL)
+cpSync('node_modules/sql.js/dist/sql-wasm.wasm', 'dist/sql-wasm.wasm');
 
 const options = {
   entryPoints: ['src/content.ts', 'src/page.ts', 'src/popup.ts', 'src/background.ts'],
@@ -19,6 +20,9 @@ const options = {
   target: 'chrome120',
   outdir: 'dist',
   logLevel: 'info',
+  // sql.js's UMD references node builtins behind runtime environment checks
+  // that never pass in the browser; leave them unresolved instead of erroring.
+  external: ['fs', 'path', 'crypto'],
 };
 
 if (watch) {

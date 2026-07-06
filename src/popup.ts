@@ -5,7 +5,7 @@ import { initKnown, knownCount, seedHSK, clearKnown, getKnownWords } from './kno
 import { initModes, getModes, setMode, type Modes } from './modes';
 import { loadDict } from './dict';
 import { loadHsk } from './hsk';
-import { buildAnkiExport, ANKI_DECK } from './anki';
+import { buildAnkiPackage, ANKI_DECK } from './anki';
 
 const countEl = document.getElementById('count')!;
 const statusEl = document.getElementById('status')!;
@@ -83,19 +83,18 @@ async function exportAnki(): Promise<void> {
       loadDict(chrome.runtime.getURL('cedict.tsv')),
       loadHsk(chrome.runtime.getURL('hsk.tsv')),
     ]);
-    // Anki text-import file: header directives target a dedicated deck and the
-    // Basic note type; each card's back carries readings, senses, register
-    // lines, a per-character breakdown, and the HSK level (also as a tag).
-    const blob = new Blob([buildAnkiExport(words)], { type: 'text/plain' });
+    // One complete .apkg: note type (with spoken-word TTS template), deck, and
+    // all cards. Importing it again later updates existing cards in place.
+    const pkg = await buildAnkiPackage(words);
+    const blob = new Blob([pkg as BlobPart], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    // .txt: Anki's import file picker doesn't list .tsv
-    a.download = 'mandarin-known-words.txt';
+    a.download = 'yt-mandarin-subs.apkg';
     a.click();
     URL.revokeObjectURL(url);
     setStatus(
-      `Exported ${words.length.toLocaleString()} cards for the "${ANKI_DECK}" deck (import the starter deck first, once).`,
+      `Exported ${words.length.toLocaleString()} cards — import in Anki; re-imports update the "${ANKI_DECK}" deck.`,
     );
   } catch (err) {
     setStatus(`Export failed: ${(err as Error).message}`);
@@ -133,17 +132,6 @@ async function main(): Promise<void> {
   });
 
   document.getElementById('export-anki')!.addEventListener('click', () => void exportAnki());
-
-  // One-time starter deck: defines the note type/card template (incl. TTS)
-  // that the text export targets. Bundled with the extension.
-  document.getElementById('anki-starter')!.addEventListener('click', (ev) => {
-    ev.preventDefault();
-    const a = document.createElement('a');
-    a.href = chrome.runtime.getURL('yt-mandarin-subs-starter.apkg');
-    a.download = 'yt-mandarin-subs-starter.apkg';
-    a.click();
-    setStatus('Starter deck downloaded — import it in Anki once, then import exports.');
-  });
 
   document.getElementById('reset')!.addEventListener('click', async () => {
     await clearKnown();

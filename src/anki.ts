@@ -1,17 +1,12 @@
-// Builds the Anki import file for the known-word export. Pure (no DOM/chrome),
-// so the offline harness can validate it; the popup just downloads the result.
+// Builds the Anki package for the known-word export: field content here, the
+// .apkg container in src/apkg.ts. No DOM/chrome dependencies, so the offline
+// harness can validate the whole export; the popup just downloads the result.
 //
-// Format: Anki's text-import header directives followed by tab-separated
-// notes targeting the "YT Mandarin Subs" note type — defined by the one-time
-// starter deck (assets/anki/, built by scripts/build-anki-starter.py), whose
-// card template uses Anki's built-in {{tts}} so every card speaks its word
-// with the device's Mandarin voice. Anki matches existing notes by the first
-// field, so re-importing a fresh export updates cards instead of duplicating.
-//
-// Columns: Word, Reading, Meaning, Characters, HSK, tags. The Meaning field
-// carries every distinct reading (pinyin + senses + register lines) like the
-// hover tooltip; Characters is the per-character breakdown; the HSK level is
-// shown on the card and also emitted as a tag (hsk1..hsk7-9) for filtering.
+// Fields: Word, Reading, Meaning, Characters, HSK (+ tags). The card template
+// (see apkg.ts) speaks the word via Anki's built-in {{tts}}. Meaning carries
+// every distinct reading (pinyin + senses + register lines) like the hover
+// tooltip; Characters is the per-character breakdown; the HSK level is shown
+// on the card and also emitted as a tag (hsk1..hsk7-9) for filtering.
 
 import { lookup } from './dict';
 import { hskLevel } from './hsk';
@@ -25,9 +20,9 @@ import {
   redupFallbackEntries,
   isRepeatRun,
 } from './engine';
+import { buildApkg, DECK_NAME } from './apkg';
 
-export const ANKI_DECK = 'YT Mandarin Subs';
-export const ANKI_NOTETYPE = 'YT Mandarin Subs';
+export const ANKI_DECK = DECK_NAME;
 
 // Field text is HTML (#html:true), so escape content before adding our own
 // markup; tabs/newlines would break the row shape.
@@ -121,17 +116,17 @@ function fieldsFor(word: string): Fields {
   };
 }
 
-export function buildAnkiExport(words: string[]): string {
-  const header = [
-    '#separator:Tab',
-    '#html:true',
-    `#notetype:${ANKI_NOTETYPE}`,
-    `#deck:${ANKI_DECK}`,
-    '#tags column:6',
-  ];
-  const rows = words.map((w) => {
-    const f = fieldsFor(w);
-    return [esc(w), f.reading, f.meaning, f.characters, f.hsk, f.tags].join('\t');
-  });
-  return `${header.join('\n')}\n${rows.join('\n')}\n`;
+// One complete .apkg per export: note type (with the TTS template), deck, and
+// all notes. Stable per-word guids make re-imports update cards in place.
+export async function buildAnkiPackage(words: string[]): Promise<Uint8Array> {
+  return buildApkg(
+    words.map((w) => {
+      const f = fieldsFor(w);
+      return {
+        guid: `ytms:${w}`,
+        fields: [esc(w), f.reading, f.meaning, f.characters, f.hsk],
+        tags: f.tags.split(' '),
+      };
+    }),
+  );
 }
