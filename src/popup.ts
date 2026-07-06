@@ -3,8 +3,8 @@
 // picks up changes and re-renders live.
 import { initKnown, knownCount, seedHSK, clearKnown, getKnownWords } from './known';
 import { initModes, getModes, setMode, type Modes } from './modes';
-import { loadDict, lookup } from './dict';
-import { pinyinNumToDiacritic } from './pinyin';
+import { loadDict } from './dict';
+import { bestGloss, wordPinyin } from './engine';
 
 const countEl = document.getElementById('count')!;
 const statusEl = document.getElementById('status')!;
@@ -26,12 +26,9 @@ async function exportAnki(): Promise<void> {
   setStatus('Preparing export…');
   try {
     await loadDict(chrome.runtime.getURL('cedict.tsv'));
-    const rows = words.map((w) => {
-      const entry = lookup(w)?.[0];
-      const pinyin = entry ? pinyinNumToDiacritic(entry.pinyin) : '';
-      const def = entry ? entry.defs.join('; ') : '';
-      return `${w}\t${pinyin}\t${def}`;
-    });
+    // Same display-ready pinyin/gloss the tooltip shows (ranked reading,
+    // cleaned senses, overrides, reduplication fallback) — not raw CC-CEDICT.
+    const rows = words.map((w) => `${w}\t${wordPinyin(w)}\t${bestGloss(w)}`);
     const blob = new Blob([rows.join('\n')], { type: 'text/tab-separated-values' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
