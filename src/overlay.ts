@@ -13,10 +13,9 @@ import { getOverride } from './overrides';
 import { getModes } from './modes';
 import {
   HAN_RE,
-  rankEntries,
   pickEntry,
   displayGloss,
-  glossView,
+  entryViews,
   repeatRunPinyin,
   redupFallbackEntries,
   wordPinyin,
@@ -247,11 +246,12 @@ function buildWordTooltip(word: string): void {
       tooltipEl.appendChild(ttDiv('mss-tt-muted', isLoaded() ? 'no dictionary entry' : 'loading dictionary…'));
     }
   } else if (entries && entries.length > 0) {
-    for (const e of rankEntries(entries)) {
-      tooltipEl.appendChild(ttDiv('mss-tt-pinyin', pinyinNumToDiacritic(e.pinyin)));
+    // entryViews ranks, resolves, and dedupes: CC-CEDICT's traditional-variant
+    // sibling rows (這裡/這裏 → 这里) would otherwise render identical entries.
+    for (const { pinyin, view } of entryViews(entries)) {
+      tooltipEl.appendChild(ttDiv('mss-tt-pinyin', pinyin));
       // Main senses on one line; register-tagged senses (euphemistic,
       // colloquial, Taiwan...) each on their own labeled line below.
-      const view = glossView(e.defs);
       if (view.main) tooltipEl.appendChild(ttDiv('mss-tt-def', view.main));
       for (const g of view.groups) {
         const row = document.createElement('div');

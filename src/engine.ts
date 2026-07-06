@@ -226,6 +226,31 @@ export function glossView(defs: string[]): GlossView {
   };
 }
 
+export interface EntryView {
+  pinyin: string; // display-ready (tone marks)
+  view: GlossView;
+}
+
+// A word's entries rendered for display: ranked, resolved, and deduplicated.
+// CC-CEDICT keeps separate entries for traditional-form variants that collapse
+// to one simplified word (這裡/這裏 → 这里; 㝡/冣 → 最), whose "variant of X"
+// glosses resolve to exactly the main entry's text — so duplicates only become
+// detectable AFTER cross-reference resolution. ~2100 simplified words carry
+// such same-pinyin sibling rows.
+export function entryViews(entries: DictEntry[]): EntryView[] {
+  const out: EntryView[] = [];
+  const seen = new Set<string>();
+  for (const e of rankEntries(entries)) {
+    const pinyin = pinyinNumToDiacritic(e.pinyin);
+    const view = glossView(e.defs);
+    const key = [pinyin.toLowerCase(), view.main, ...view.groups.map((g) => `${g.label}\u0001${g.text}`)].join('\u0001');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ pinyin, view });
+  }
+  return out;
+}
+
 // Pinyin for a reduplication, sized to the actual token: cycle the doubled
 // form's syllables so the syllable count matches the character count — 哈哈哈 →
 // "hā hā hā", 谢谢谢谢 → "xiè xie xiè xie" (which also preserves the tone pattern).
