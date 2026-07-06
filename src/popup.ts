@@ -95,7 +95,7 @@ async function exportAnki(): Promise<void> {
     a.click();
     URL.revokeObjectURL(url);
     setStatus(
-      `Exported ${words.length.toLocaleString()} cards — import in Anki to create the "${ANKI_DECK}" deck.`,
+      `Exported ${words.length.toLocaleString()} cards for the "${ANKI_DECK}" deck (import the starter deck first, once).`,
     );
   } catch (err) {
     setStatus(`Export failed: ${(err as Error).message}`);
@@ -133,6 +133,17 @@ async function main(): Promise<void> {
   });
 
   document.getElementById('export-anki')!.addEventListener('click', () => void exportAnki());
+
+  // One-time starter deck: defines the note type/card template (incl. TTS)
+  // that the text export targets. Bundled with the extension.
+  document.getElementById('anki-starter')!.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    const a = document.createElement('a');
+    a.href = chrome.runtime.getURL('yt-mandarin-subs-starter.apkg');
+    a.download = 'yt-mandarin-subs-starter.apkg';
+    a.click();
+    setStatus('Starter deck downloaded — import it in Anki once, then import exports.');
+  });
 
   document.getElementById('reset')!.addEventListener('click', async () => {
     await clearKnown();

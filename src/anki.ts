@@ -2,16 +2,16 @@
 // so the offline harness can validate it; the popup just downloads the result.
 //
 // Format: Anki's text-import header directives followed by tab-separated
-// notes. The headers make a plain double-click import Just Work: tab
-// separator, HTML fields, "Basic" note type (so nothing needs mapping), a
-// dedicated deck, and per-note tags from column 3. Anki matches existing notes
-// by the first field, so re-importing a fresh export updates cards instead of
-// duplicating them.
+// notes targeting the "YT Mandarin Subs" note type — defined by the one-time
+// starter deck (assets/anki/, built by scripts/build-anki-starter.py), whose
+// card template uses Anki's built-in {{tts}} so every card speaks its word
+// with the device's Mandarin voice. Anki matches existing notes by the first
+// field, so re-importing a fresh export updates cards instead of duplicating.
 //
-// Each note: word <TAB> back-HTML <TAB> tags. The back carries everything the
-// hover tooltip knows: every distinct reading (pinyin + senses + register
-// lines), a per-character breakdown, and the HSK level (also emitted as a tag,
-// hsk1..hsk7-9, for filtering inside Anki).
+// Columns: Word, Reading, Meaning, Characters, HSK, tags. The Meaning field
+// carries every distinct reading (pinyin + senses + register lines) like the
+// hover tooltip; Characters is the per-character breakdown; the HSK level is
+// shown on the card and also emitted as a tag (hsk1..hsk7-9) for filtering.
 
 import { lookup } from './dict';
 import { hskLevel } from './hsk';
@@ -27,6 +27,7 @@ import {
 } from './engine';
 
 export const ANKI_DECK = 'YT Mandarin Subs';
+export const ANKI_NOTETYPE = 'YT Mandarin Subs';
 
 // Field text is HTML (#html:true), so escape content before adding our own
 // markup; tabs/newlines would break the row shape.
@@ -38,48 +39,58 @@ function esc(s: string): string {
     .replace(/[\t\n\r]+/g, ' ');
 }
 
-const CHAR_STYLE = 'font-size:0.85em;color:#888';
-const REG_STYLE = 'font-style:italic';
-
-// The word's dictionary content as card-back HTML — mirrors the tooltip:
-// readings with senses and register lines, then a per-character breakdown.
-function cardBack(word: string): string {
+// The dictionary key carrying a word's meaning/level: reduplications collapse
+// to their doubled form (对对对 → 对对) when the full run has no entry.
+function glossKeyOf(word: string): string {
   const chars = [...word];
-  const glossKey =
-    chars.length > 2 && isRepeatRun(word) && !lookup(word) ? chars[0] + chars[0] : word;
-  const parts: string[] = [];
+  return chars.length > 2 && isRepeatRun(word) && !lookup(word) ? chars[0] + chars[0] : word;
+}
 
+interface Fields {
+  reading: string;
+  meaning: string;
+  characters: string;
+  hsk: string;
+  tags: string;
+}
+
+function fieldsFor(word: string): Fields {
+  const chars = [...word];
+  const glossKey = glossKeyOf(word);
   const ov = getOverride(glossKey);
   const entries = lookup(glossKey);
+  const redupFb = !ov && (!entries || entries.length === 0) ? redupFallbackEntries(word) : null;
+  const rr = isRepeatRun(word) && chars.length > 2 ? repeatRunPinyin(word) : null;
+
+  // Reading: the primary display pinyin (reduplications sized to the token).
+  // Meaning: every distinct reading's senses, register lines italicized.
+  let reading = '';
+  const meaningBlocks: string[] = [];
   if (ov) {
-    parts.push(`<b>${esc(ov.pinyin)}</b><br>${esc(ov.gloss)}`);
+    reading = ov.pinyin;
+    meaningBlocks.push(esc(ov.gloss));
   } else if (entries && entries.length > 0) {
-    const rr = isRepeatRun(word) && chars.length > 2 ? repeatRunPinyin(word) : null;
-    for (const { pinyin, view } of entryViews(entries)) {
-      const lines = [`<b>${esc(rr ?? pinyin)}</b>`];
+    const views = entryViews(entries);
+    reading = rr ?? views[0].pinyin;
+    for (const { pinyin, view } of views) {
+      const lines: string[] = [];
+      if (views.length > 1) lines.push(`<b>${esc(pinyin)}</b>`);
       if (view.main) lines.push(esc(view.main));
-      for (const g of view.groups) {
-        lines.push(`<span style="${REG_STYLE}">${esc(g.label)}</span> · ${esc(g.text)}`);
-      }
-      parts.push(lines.join('<br>'));
+      for (const g of view.groups) lines.push(`<i>${esc(g.label)}</i> · ${esc(g.text)}`);
+      meaningBlocks.push(lines.join('<br>'));
       if (rr) break; // a reduplication shows its doubled form's first reading only
     }
-  } else {
-    const fb = redupFallbackEntries(word);
-    if (fb) {
-      const rr = repeatRunPinyin(word);
-      parts.push(
-        `<b>${esc(rr ?? '')}</b><br>reduplication of ${esc(chars[0])} · ${esc(displayGloss(fb[0].defs))}`,
-      );
-    }
+  } else if (redupFb) {
+    reading = repeatRunPinyin(word) ?? '';
+    meaningBlocks.push(`reduplication of ${esc(chars[0])} · ${esc(displayGloss(redupFb[0].defs))}`);
   }
 
-  // Per-character breakdown (公交车 → 公 public / 交 hand over / 车 vehicle),
-  // reading-aligned like the tooltip so polyphones resolve in context.
+  // Per-character breakdown, reading-aligned like the tooltip so polyphones
+  // resolve in context (银行 → 行 háng). Styling comes from the note template.
+  const charRows: string[] = [];
   if (chars.length > 1) {
     const wordSylls = (entries?.[0]?.pinyin ?? '').trim().split(/\s+/).filter(Boolean);
     const aligned = wordSylls.length === chars.length;
-    const rows: string[] = [];
     const seen = new Set<string>();
     for (let k = 0; k < chars.length; k++) {
       const ch = chars[k];
@@ -87,42 +98,40 @@ function cardBack(word: string): string {
       seen.add(ch);
       const ovr = getOverride(ch);
       const ce = lookup(ch);
-      if (ovr) rows.push(`${esc(ch)} ${esc(ovr.pinyin)} · ${esc(ovr.gloss)}`);
+      if (ovr) charRows.push(`${esc(ch)} ${esc(ovr.pinyin)} · ${esc(ovr.gloss)}`);
       else if (ce && ce.length > 0) {
         const entry = pickEntry(ce, aligned ? wordSylls[k] : undefined);
-        rows.push(
+        charRows.push(
           `${esc(ch)} ${esc(pinyinNumToDiacritic(entry.pinyin))} · ${esc(displayGloss(entry.defs.slice(0, 2)))}`,
         );
       }
     }
-    if (rows.length > 0) parts.push(`<span style="${CHAR_STYLE}">${rows.join('<br>')}</span>`);
   }
 
-  const lvl = hskLevel(glossKey) ?? (redupFallbackEntries(word) ? hskLevel(chars[0]) : null);
-  if (lvl !== null) {
-    parts.push(`<span style="${CHAR_STYLE}">HSK ${lvl === 7 ? '7–9' : lvl}</span>`);
-  }
-  return parts.join('<br><br>');
-}
-
-function cardTags(word: string): string {
-  const chars = [...word];
-  const glossKey =
-    chars.length > 2 && isRepeatRun(word) && !lookup(word) ? chars[0] + chars[0] : word;
-  const lvl = hskLevel(glossKey) ?? (redupFallbackEntries(word) ? hskLevel(chars[0]) : null);
+  const lvl = hskLevel(glossKey) ?? (redupFb ? hskLevel(chars[0]) : null);
   const tags = ['yt-mandarin-subs'];
   if (lvl !== null) tags.push(`hsk${lvl === 7 ? '7-9' : lvl}`);
-  return tags.join(' ');
+
+  return {
+    reading: esc(reading),
+    meaning: meaningBlocks.join('<br><br>'),
+    characters: charRows.join('<br>'),
+    hsk: lvl !== null ? `HSK ${lvl === 7 ? '7–9' : lvl}` : '',
+    tags: tags.join(' '),
+  };
 }
 
 export function buildAnkiExport(words: string[]): string {
   const header = [
     '#separator:Tab',
     '#html:true',
-    '#notetype:Basic',
+    `#notetype:${ANKI_NOTETYPE}`,
     `#deck:${ANKI_DECK}`,
-    '#tags column:3',
+    '#tags column:6',
   ];
-  const rows = words.map((w) => `${esc(w)}\t${cardBack(w)}\t${cardTags(w)}`);
+  const rows = words.map((w) => {
+    const f = fieldsFor(w);
+    return [esc(w), f.reading, f.meaning, f.characters, f.hsk, f.tags].join('\t');
+  });
   return `${header.join('\n')}\n${rows.join('\n')}\n`;
 }

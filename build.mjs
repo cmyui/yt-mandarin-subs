@@ -10,6 +10,7 @@ cpSync('assets/cedict.tsv', 'dist/cedict.tsv');
 cpSync('assets/hsk.tsv', 'dist/hsk.tsv');
 cpSync('assets/freq.tsv', 'dist/freq.tsv');
 cpSync('assets/icons', 'dist/icons', { recursive: true });
+cpSync('assets/anki/yt-mandarin-subs-starter.apkg', 'dist/yt-mandarin-subs-starter.apkg');
 
 const options = {
   entryPoints: ['src/content.ts', 'src/page.ts', 'src/popup.ts', 'src/background.ts'],

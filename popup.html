@@ -30,6 +30,8 @@
       .danger:hover { background: #5c2d2d; }
       hr { border: none; border-top: 1px solid #333; margin: 4px 0 16px; }
       .status { min-height: 16px; color: #8fd0ff; font-size: 12px; }
+      .anki-hint { margin-top: 7px; color: #888; font-size: 11px; line-height: 1.45; }
+      .anki-hint a { color: #8fd0ff; }
       /* "This video" difficulty preview */
       #video[hidden] { display: none; }
       .vword { display: flex; gap: 7px; padding: 2px 0; font-size: 12px; align-items: baseline; }
@@ -83,7 +85,12 @@
     </div>
 
     <div class="section">
-      <button id="export-anki" class="full">Export known words (Anki TSV)</button>
+      <button id="export-anki" class="full">Export known words (Anki)</button>
+      <div class="anki-hint">
+        First time? <a id="anki-starter" href="#">Get the starter deck</a> — sets up
+        the note type, card layout, and spoken audio (device TTS). Import it once,
+        then import your exports into it.
+      </div>
     </div>
 
     <div class="section">
