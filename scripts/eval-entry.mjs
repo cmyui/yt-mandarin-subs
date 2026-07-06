@@ -47,7 +47,9 @@ function describe(word) {
   const entries = lookup(glossKey);
   const pinyin = eng.wordPinyin(word);
   if (entries && entries.length > 0) {
-    const gloss = eng.displayGloss(eng.rankEntries(entries)[0].defs);
+    // Same structure the tooltip renders: main senses, then register groups.
+    const view = eng.glossView(eng.rankEntries(entries)[0].defs);
+    const gloss = view.main + view.groups.map((g) => ` ⟨${g.label}: ${g.text}⟩`).join('');
     return { pinyin, hsk, gloss, entries: entries.length };
   }
   const redupFb = eng.redupFallbackEntries(word);

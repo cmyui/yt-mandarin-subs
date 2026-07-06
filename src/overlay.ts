@@ -16,6 +16,7 @@ import {
   rankEntries,
   pickEntry,
   displayGloss,
+  glossView,
   repeatRunPinyin,
   redupFallbackEntries,
   wordPinyin,
@@ -126,6 +127,8 @@ function ensureStyle(): void {
     #${TOOLTIP_ID} .mss-tt-hsk { font-size: 11px; font-weight: 600; color: #06263a; background: #8fd0ff; border-radius: 4px; padding: 1px 6px; }
     #${TOOLTIP_ID} .mss-tt-pinyin { font-size: 14px; color: #8fd0ff; margin-top: 3px; }
     #${TOOLTIP_ID} .mss-tt-def { font-size: 13px; color: #e8e8e8; margin: 1px 0 6px; }
+    /* Register label for grouped senses (euphemistic / colloquial / Taiwan...) */
+    #${TOOLTIP_ID} .mss-tt-regtag { font-style: italic; color: #9fb6c9; }
     #${TOOLTIP_ID} .mss-tt-char { font-size: 13px; color: #e8e8e8; margin: 2px 0; }
     #${TOOLTIP_ID} .mss-tt-char b { color: #8fd0ff; font-weight: 500; }
     #${TOOLTIP_ID} .mss-tt-muted { font-size: 13px; color: #aaa; }
@@ -244,7 +247,20 @@ function buildWordTooltip(word: string): void {
   } else if (entries && entries.length > 0) {
     for (const e of rankEntries(entries)) {
       tooltipEl.appendChild(ttDiv('mss-tt-pinyin', pinyinNumToDiacritic(e.pinyin)));
-      tooltipEl.appendChild(ttDiv('mss-tt-def', displayGloss(e.defs)));
+      // Main senses on one line; register-tagged senses (euphemistic,
+      // colloquial, Taiwan...) each on their own labeled line below.
+      const view = glossView(e.defs);
+      if (view.main) tooltipEl.appendChild(ttDiv('mss-tt-def', view.main));
+      for (const g of view.groups) {
+        const row = document.createElement('div');
+        row.className = 'mss-tt-def';
+        const tag = document.createElement('span');
+        tag.className = 'mss-tt-regtag';
+        tag.textContent = g.label;
+        row.appendChild(tag);
+        row.appendChild(document.createTextNode(` · ${g.text}`));
+        tooltipEl.appendChild(row);
+      }
     }
   } else if (!isLoaded()) {
     tooltipEl.appendChild(ttDiv('mss-tt-muted', 'loading dictionary…'));
