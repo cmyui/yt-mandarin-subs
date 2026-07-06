@@ -257,6 +257,23 @@ export function redupFallbackEntries(word: string): DictEntry[] | null {
   return base && base.length > 0 ? rankEntries(base) : null;
 }
 
+// Best flat gloss for a word, with the same priority the tooltip uses: curated
+// override → dictionary entry (reduplications keyed by their doubled form) →
+// reduplication base-character fallback. Empty string when nothing is known.
+// Used where a single display-ready line is needed (Anki export, word lists).
+export function bestGloss(word: string): string {
+  const chars = [...word];
+  const glossKey =
+    chars.length > 2 && isRepeatRun(word) && !lookup(word) ? chars[0] + chars[0] : word;
+  const ov = getOverride(glossKey);
+  if (ov) return ov.gloss;
+  const entries = lookup(glossKey);
+  if (entries && entries.length > 0) return displayGloss(rankEntries(entries)[0].defs);
+  const fb = redupFallbackEntries(word);
+  if (fb) return `reduplication of ${chars[0]} · ${displayGloss(fb[0].defs)}`;
+  return '';
+}
+
 // Word-level pinyin (tone marks) for the inline-gloss / pinyin mode.
 export function wordPinyin(word: string): string {
   const ov = getOverride(word);
