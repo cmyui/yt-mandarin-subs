@@ -21,6 +21,9 @@ glossed with pinyin/definitions, and adapted to your vocabulary level.
 - **Display modes** (toggled from the popup): pinyin above each word, an English
   dual-sub line, and a "listening" mode that blurs words you already know
   (hover to reveal). Plus **Anki TSV export** of your known words.
+- **Video difficulty preview** in the popup: what % of the current video's
+  spoken words you know, and its most frequent new words (with pinyin + gloss)
+  for pre-study.
 - **CC-button driven.** Your CC button stays yours: turn captions on and our
   overlay appears; turn them off and it's gone. On videos without a Chinese
   track, normal YouTube captions work untouched.

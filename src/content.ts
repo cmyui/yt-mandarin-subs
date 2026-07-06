@@ -2,7 +2,15 @@
 // caption on/off state from src/page.ts (which does the network work and player
 // observation in the MAIN world), loads the bundled data + known-word set, draws
 // the overlay, and reports our active state to the background for the toolbar icon.
-import { setCues, setEnglishCues, clearCues, rerenderCurrent, applyState, type RenderCue } from './overlay';
+import {
+  setCues,
+  setEnglishCues,
+  clearCues,
+  rerenderCurrent,
+  applyState,
+  currentVideoStats,
+  type RenderCue,
+} from './overlay';
 import { loadDict } from './dict';
 import { loadHsk } from './hsk';
 import { loadFreq } from './freq';
@@ -35,6 +43,13 @@ function reportActive(active: boolean): void {
     // ignore
   }
 }
+
+// The popup asks for the current video's difficulty stats (how many of its
+// words the user knows, most frequent unknown words).
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type !== 'YT_MANDARIN_SUBS/GET_VIDEO_STATS') return;
+  sendResponse(currentVideoStats());
+});
 
 // Load settings; re-render once ready and whenever they change.
 Promise.all([initKnown(), initModes()])

@@ -30,4 +30,8 @@ declare const chrome: {
   action: {
     setIcon(details: { tabId?: number; path?: Record<number, string> | string }): Promise<void>;
   };
+  tabs: {
+    query(queryInfo: { active?: boolean; currentWindow?: boolean }): Promise<{ id?: number }[]>;
+    sendMessage(tabId: number, message: any): Promise<any>;
+  };
 };

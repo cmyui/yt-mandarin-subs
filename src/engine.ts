@@ -274,6 +274,55 @@ export function bestGloss(word: string): string {
   return '';
 }
 
+export interface VideoStats {
+  tokens: number; // Han word tokens across all cues
+  knownTokens: number; // of those, known — knownTokens/tokens ≈ comprehension
+  uniqueWords: number;
+  knownUnique: number;
+  topUnknown: { word: string; count: number; pinyin: string; gloss: string }[];
+}
+
+// Difficulty stats for a video's cues against a known-word set: token coverage
+// ("how much of the speech you'll recognize") plus the most frequent unknown
+// words for pre-study. Pure — the caller supplies the known-word predicate.
+export function videoStats(
+  cues: { text: string }[],
+  isKnownWord: (w: string) => boolean,
+  topN = 10,
+): VideoStats {
+  let tokens = 0;
+  let knownTokens = 0;
+  const counts = new Map<string, number>();
+  for (const cue of cues) {
+    for (const { segment, isWordLike } of segmentLine(cue.text)) {
+      if (!isWordLike || !HAN_RE.test(segment)) continue;
+      tokens++;
+      counts.set(segment, (counts.get(segment) ?? 0) + 1);
+      if (isKnownWord(segment)) knownTokens++;
+    }
+  }
+  let knownUnique = 0;
+  const unknown: [string, number][] = [];
+  for (const [w, c] of counts) {
+    if (isKnownWord(w)) knownUnique++;
+    else unknown.push([w, c]);
+  }
+  unknown.sort((a, b) => b[1] - a[1]);
+  return {
+    tokens,
+    knownTokens,
+    uniqueWords: counts.size,
+    knownUnique,
+    topUnknown: unknown.slice(0, topN).map(([word, count]) => ({
+      word,
+      count,
+      pinyin: wordPinyin(word),
+      // keep list rows scannable: lead with the first couple of senses
+      gloss: bestGloss(word).split('; ').slice(0, 2).join('; '),
+    })),
+  };
+}
+
 // Word-level pinyin (tone marks) for the inline-gloss / pinyin mode.
 export function wordPinyin(word: string): string {
   const ov = getOverride(word);
