@@ -12,15 +12,36 @@ export const HAN_RE = /[㐀-鿿]/; // CJK ideographs
 
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
 
+// CC-CEDICT tag shorthands, spelled out for learners who can't be expected to
+// know "(coll.)" or "(Tw)". Applied wherever glosses render.
+const TAG_WORDS: Record<string, string> = {
+  'euph.': 'euphemistic',
+  'coll.': 'colloquial',
+  'fig.': 'figurative',
+  'lit.': 'literally',
+  'onom.': 'onomatopoeic',
+  'derog.': 'derogatory',
+  Tw: 'Taiwan',
+  old: 'dated',
+};
+
 // Clean one CC-CEDICT sense: collapse the traditional|simplified notation to
 // just the simplified form (騰衝市|腾冲市 → 腾冲市), drop pinyin cross-refs
 // ([ta1 ri4]), parentheticals that cite Chinese or run long (etymology/usage
 // prose), and classifier notations (CL:...) — while keeping short, useful tags
-// like "(fig.)" or "(of a river)".
+// like "(fig.)" or "(of a river)", spelled out in full.
 function cleanSense(text: string): string {
-  return text
+  let s = text
     .replace(/\[[^\]]*\]/g, '')
     .replace(/[一-鿿]+\|([一-鿿]+)/g, '$1') // trad|simp headword ref → simplified
+    .trim();
+  // A sense that is entirely one parenthetical is a usage note — 那个's
+  // '(used in speech as a filler, similar to "umm"...)' — not editorial
+  // decoration: keep its content. Parens *attached* to a sense get the
+  // treatment below.
+  const whole = /^\(([^()]+)\)$/.exec(s);
+  if (whole) s = whole[1];
+  return s
     .replace(/\([^)]*[一-鿿][^)]*\)/g, '')
     .replace(/\([^)]{25,}\)/g, '')
     .replace(/\bCL:.*$/, '')
@@ -28,6 +49,7 @@ function cleanSense(text: string): string {
     // husks inside a sense: "conduct (Taiwan pr. )" → "conduct"
     .replace(/\(\s*(?:also|old|Taiwan|colloquial|coll\.)?\s*pr\.\s*\)/gi, '')
     .replace(/\(\s*\)/g, '')
+    .replace(/\(([^()]{1,10})\)/g, (m, tag: string) => (TAG_WORDS[tag] ? `(${TAG_WORDS[tag]})` : m))
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -128,6 +150,80 @@ export function displayGloss(defs: string[]): string {
   const gloss = resolveGloss(cleanGloss(defs.join('; ')));
   const senses = gloss.split('; ');
   return senses.length > MAX_SENSES ? `${senses.slice(0, MAX_SENSES).join('; ')}; …` : gloss;
+}
+
+// Usage-register tags describe WHEN a sense is used (formality, region,
+// politeness) — those senses move to their own labeled tooltip line so main
+// meanings stay uncluttered. Meaning-relationship tags ((figurative),
+// (literally), domains) stay inline: in an idiom entry the (figurative) sense
+// IS the main meaning and must not be demoted.
+const REGISTER_LABELS = new Set([
+  'euphemistic',
+  'colloquial',
+  'slang',
+  'vulgar',
+  'derogatory',
+  'dialect',
+  'Taiwan',
+  'literary',
+  'dated',
+  'archaic',
+  'honorific',
+]);
+
+export interface SenseGroup {
+  label: string; // e.g. "euphemistic" or "colloquial, Taiwan"
+  text: string; // that group's senses, "; "-joined
+}
+
+export interface GlossView {
+  main: string; // untagged senses (capped), "; "-joined
+  groups: SenseGroup[]; // register-tagged senses, in first-appearance order
+}
+
+// Split a cleaned sense's leading/trailing register tags from its text.
+// Handles stacked tags: "(colloquial) (Taiwan) x" and trailing "x (vulgar)".
+function splitRegister(sense: string): { text: string; labels: string[] } {
+  const labels: string[] = [];
+  let s = sense;
+  for (;;) {
+    const m = /^\(([^()]{1,12})\)\s*/.exec(s);
+    if (!m || !REGISTER_LABELS.has(m[1])) break;
+    labels.push(m[1]);
+    s = s.slice(m[0].length);
+  }
+  const t = /\s*\(([^()]{1,12})\)$/.exec(s);
+  if (t && REGISTER_LABELS.has(t[1])) {
+    labels.push(t[1]);
+    s = s.slice(0, t.index);
+  }
+  return { text: s.trim(), labels };
+}
+
+// The tooltip's structured gloss: main senses on one line, register-tagged
+// senses grouped onto labeled lines below.
+export function glossView(defs: string[]): GlossView {
+  const gloss = resolveGloss(cleanGloss(defs.join('; ')));
+  const main: string[] = [];
+  const groups = new Map<string, string[]>();
+  for (const sense of gloss.split('; ')) {
+    const { text, labels } = splitRegister(sense);
+    if (!text) continue;
+    if (labels.length === 0) {
+      main.push(sense); // keep as-is, including inline (figurative) etc.
+    } else {
+      const key = labels.join(', ');
+      const arr = groups.get(key);
+      if (arr) arr.push(text);
+      else groups.set(key, [text]);
+    }
+  }
+  const capped =
+    main.length > MAX_SENSES ? `${main.slice(0, MAX_SENSES).join('; ')}; …` : main.join('; ');
+  return {
+    main: capped,
+    groups: [...groups.entries()].map(([label, senses]) => ({ label, text: senses.join('; ') })),
+  };
 }
 
 // Pinyin for a reduplication, sized to the actual token: cycle the doubled

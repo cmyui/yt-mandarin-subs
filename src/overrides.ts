@@ -22,6 +22,13 @@ const OVERRIDES: Record<string, Override> = {
   钱: { pinyin: 'qián', gloss: 'money' },
   重: { pinyin: 'zhòng', gloss: 'heavy; serious; important (chóng: again; to repeat)' },
   会: { pinyin: 'huì', gloss: 'can; to be able to; will; a meeting' },
+  // CC-CEDICT leaves "sex" untagged right after "(euph.) menstruation" — the
+  // only entry in the dictionary with that ambiguity, so curate it rather than
+  // guess tag scope in the parser.
+  那个: {
+    pinyin: 'nà ge',
+    gloss: 'that one; that thing; filler word, like "um" / "you know"; (euphemistic) menstruation or sex',
+  },
 
   // Particles / grammatical words (CC-CEDICT often lists a rare noun sense first)
   吗: { pinyin: 'ma', gloss: '(particle for yes/no questions)' },
