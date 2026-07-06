@@ -301,15 +301,27 @@ export function bestGloss(word: string): string {
 
 export interface VideoStats {
   tokens: number; // Han word tokens across all cues
-  knownTokens: number; // of those, known — knownTokens/tokens ≈ comprehension
+  knownTokens: number; // of those, known — raw token coverage
   uniqueWords: number;
   knownUnique: number;
+  // Comprehension proxies. Token coverage overstates understanding badly:
+  // function words (是/的/了) are frequent but carry almost no meaning, and
+  // research puts comfortable comprehension at ~95-98% coverage.
+  infoTotal: number; // Σ surprisal (-log p) over tokens — total information
+  infoKnown: number; // information carried by known tokens ("meaning known")
+  linesTotal: number; // cues containing at least one Han word
+  linesFull: number; // every word known — "lines you can fully follow"
+  lines90: number; // ≥90% of words known
+  wordsTo95: number; // unknown words (by in-video count) to reach 95% coverage
+  themeKnown: number; // of the video's most distinctive words (TF·surprisal)…
+  themeTotal: number; // …how many are known
   topUnknown: { word: string; count: number; pinyin: string; gloss: string }[];
 }
 
-// Difficulty stats for a video's cues against a known-word set: token coverage
-// ("how much of the speech you'll recognize") plus the most frequent unknown
-// words for pre-study. Pure — the caller supplies the known-word predicate.
+// Difficulty stats for a video's cues against a known-word set. Pure — the
+// caller supplies the known-word predicate. topUnknown is ranked by
+// distinctiveness (in-video count × global surprisal, i.e. TF-IDF), so it
+// surfaces the video's theme words (零钱, 温泉) rather than filler (嗯, 那).
 export function videoStats(
   cues: { text: string }[],
   isKnownWord: (w: string) => boolean,
@@ -317,34 +329,101 @@ export function videoStats(
 ): VideoStats {
   let tokens = 0;
   let knownTokens = 0;
+  let infoTotal = 0;
+  let infoKnown = 0;
+  let linesTotal = 0;
+  let linesFull = 0;
+  let lines90 = 0;
   const counts = new Map<string, number>();
   for (const cue of cues) {
+    let lineTokens = 0;
+    let lineKnown = 0;
     for (const { segment, isWordLike } of segmentLine(cue.text)) {
       if (!isWordLike || !HAN_RE.test(segment)) continue;
+      const known = isKnownWord(segment);
+      const surprisal = -wordLogProb(segment);
       tokens++;
+      lineTokens++;
+      infoTotal += surprisal;
+      if (known) {
+        knownTokens++;
+        lineKnown++;
+        infoKnown += surprisal;
+      }
       counts.set(segment, (counts.get(segment) ?? 0) + 1);
-      if (isKnownWord(segment)) knownTokens++;
+    }
+    if (lineTokens > 0) {
+      linesTotal++;
+      if (lineKnown === lineTokens) linesFull++;
+      if (lineKnown / lineTokens >= 0.9) lines90++;
     }
   }
+
+  // Ubiquitous function words (这个, 就是, 那个) can't be "theme" no matter how
+  // often they occur; requiring a minimum surprisal (≈ global p < ~1.2e-4)
+  // excludes that class while keeping genuine topic words, whose surprisal in
+  // these transcripts measures 11-15. (jieba's written-corpus counts understate
+  // spoken fillers, which is why the bar sits above 就是's 8.8.)
+  const THEME_MIN_SURPRISAL = 9;
   let knownUnique = 0;
-  const unknown: [string, number][] = [];
+  const unknownByCount: [string, number][] = [];
+  const byTheme: [string, number, boolean][] = []; // word, TF·surprisal, known
   for (const [w, c] of counts) {
-    if (isKnownWord(w)) knownUnique++;
-    else unknown.push([w, c]);
+    const known = isKnownWord(w);
+    if (known) knownUnique++;
+    else unknownByCount.push([w, c]);
+    const surprisal = -wordLogProb(w);
+    // log-damped TF so a filler said 15× doesn't outrank a topic word said 4×.
+    // Multi-char repeat-runs (对对对) are merge artifacts, never theme (a
+    // single character is trivially a "run" — keep those).
+    const isRedup = [...w].length > 1 && isRepeatRun(w);
+    if (surprisal >= THEME_MIN_SURPRISAL && !isRedup) {
+      byTheme.push([w, Math.log(1 + c) * surprisal, known]);
+    }
   }
-  unknown.sort((a, b) => b[1] - a[1]);
+
+  // Actionable goal: how many unknown words (learned most-frequent-first)
+  // until known tokens cross the ~95% comprehension threshold.
+  unknownByCount.sort((a, b) => b[1] - a[1]);
+  let deficit = Math.ceil(0.95 * tokens) - knownTokens;
+  let wordsTo95 = 0;
+  for (const [, c] of unknownByCount) {
+    if (deficit <= 0) break;
+    deficit -= c;
+    wordsTo95++;
+  }
+
+  // The video's theme = its most distinctive words, known or not.
+  byTheme.sort((a, b) => b[1] - a[1]);
+  const theme = byTheme.slice(0, 12);
+  const pick = byTheme.filter(([, , known]) => !known).map(([word]) => word);
+  // Short/plain videos may have few distinctive words; top up by raw count.
+  for (const [w] of unknownByCount) {
+    if (pick.length >= topN) break;
+    if (!pick.includes(w)) pick.push(w);
+  }
+  const topUnknown = pick.slice(0, topN).map((word) => ({
+    word,
+    count: counts.get(word) ?? 0,
+    pinyin: wordPinyin(word),
+    // keep list rows scannable: lead with the first couple of senses
+    gloss: bestGloss(word).split('; ').slice(0, 2).join('; '),
+  }));
+
   return {
     tokens,
     knownTokens,
     uniqueWords: counts.size,
     knownUnique,
-    topUnknown: unknown.slice(0, topN).map(([word, count]) => ({
-      word,
-      count,
-      pinyin: wordPinyin(word),
-      // keep list rows scannable: lead with the first couple of senses
-      gloss: bestGloss(word).split('; ').slice(0, 2).join('; '),
-    })),
+    infoTotal,
+    infoKnown,
+    linesTotal,
+    linesFull,
+    lines90,
+    wordsTo95,
+    themeKnown: theme.filter(([, , known]) => known).length,
+    themeTotal: theme.length,
+    topUnknown,
   };
 }
 

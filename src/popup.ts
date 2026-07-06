@@ -22,6 +22,14 @@ interface VideoStatsMsg {
   knownTokens: number;
   uniqueWords: number;
   knownUnique: number;
+  infoTotal: number;
+  infoKnown: number;
+  linesTotal: number;
+  linesFull: number;
+  lines90: number;
+  wordsTo95: number;
+  themeKnown: number;
+  themeTotal: number;
   topUnknown: { word: string; count: number; pinyin: string; gloss: string }[];
 }
 
@@ -33,11 +41,18 @@ async function refreshVideoStats(): Promise<void> {
       type: VIDEO_STATS_MSG,
     })) as VideoStatsMsg | null;
     if (!stats || stats.tokens === 0) return; // no Chinese video loaded in this tab
+    const pct = (a: number, b: number) => `${Math.round((100 * a) / Math.max(1, b))}%`;
     document.getElementById('video')!.hidden = false;
-    document.getElementById('v-pct')!.textContent =
-      `${Math.round((100 * stats.knownTokens) / stats.tokens)}%`;
-    document.getElementById('v-known')!.textContent = stats.knownUnique.toLocaleString();
-    document.getElementById('v-unique')!.textContent = stats.uniqueWords.toLocaleString();
+    document.getElementById('v-pct')!.textContent = pct(stats.knownTokens, stats.tokens);
+    // Information-weighted coverage: each word counts by how much meaning it
+    // carries (-log p), so 是/的 barely move it while theme words dominate.
+    document.getElementById('v-meaning')!.textContent = pct(stats.infoKnown, stats.infoTotal);
+    document.getElementById('v-lines')!.textContent = pct(stats.linesFull, stats.linesTotal);
+    document.getElementById('v-lines90')!.textContent = pct(stats.lines90, stats.linesTotal);
+    document.getElementById('v-theme')!.textContent =
+      `${stats.themeKnown}/${stats.themeTotal}`;
+    document.getElementById('v-goal')!.textContent = stats.wordsTo95.toLocaleString();
+    document.getElementById('v-goal-row')!.hidden = stats.wordsTo95 === 0;
     document.getElementById('v-label')!.hidden = stats.topUnknown.length === 0;
     const list = document.getElementById('v-words')!;
     list.textContent = '';

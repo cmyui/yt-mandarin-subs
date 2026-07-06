@@ -114,6 +114,16 @@ if (wordsMode) {
 
 console.log(`--- stats ---`);
 console.log(`cues: ${stats.cues}, word tokens: ${stats.tokens}, unique words: ${wordTable.size}`);
+{
+  // Difficulty metrics with an empty known set — the same numbers the popup
+  // computes against the user's words, useful for regression diffs.
+  const vs = eng.videoStats(cues, () => false, 12);
+  console.log(
+    `difficulty: info ${Math.round(vs.infoTotal)} bits-ish over ${vs.tokens} tokens, ` +
+      `${vs.linesTotal} lines, learn ${vs.wordsTo95} words for 95% coverage`,
+  );
+  console.log(`theme words: ${vs.topUnknown.map((w) => w.word).join(' ')}`);
+}
 const pct = (n) => ((100 * n) / Math.max(1, wordTable.size)).toFixed(1);
 console.log(`no dictionary entry: ${stats.noEntry.size} unique (${pct(stats.noEntry.size)}%)` +
   (stats.noEntry.size ? ` — ${[...stats.noEntry.keys()].join(' ')}` : ''));

@@ -5,6 +5,7 @@
 // harness); this file owns the DOM.
 
 import { lookup, isLoaded } from './dict';
+import { freqLoaded } from './freq';
 import { pinyinNumToDiacritic } from './pinyin';
 import { isKnown, toggleKnown } from './known';
 import { hskLevel } from './hsk';
@@ -526,8 +527,9 @@ export function rerenderCurrent(): void {
 }
 
 // Difficulty stats for the currently loaded video (null until a Chinese
-// video's cues and the dictionary are ready). Served to the popup.
+// video's cues, the dictionary, and the frequency table — which the
+// information-weighted metrics depend on — are ready). Served to the popup.
 export function currentVideoStats(): VideoStats | null {
-  if (cues.length === 0 || !isLoaded()) return null;
+  if (cues.length === 0 || !isLoaded() || !freqLoaded()) return null;
   return videoStats(cues, isKnown);
 }
