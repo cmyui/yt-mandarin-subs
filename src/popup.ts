@@ -4,7 +4,8 @@
 import { initKnown, knownCount, seedHSK, clearKnown, getKnownWords } from './known';
 import { initModes, getModes, setMode, type Modes } from './modes';
 import { loadDict } from './dict';
-import { bestGloss, wordPinyin } from './engine';
+import { loadHsk } from './hsk';
+import { buildAnkiExport, ANKI_DECK } from './anki';
 
 const countEl = document.getElementById('count')!;
 const statusEl = document.getElementById('status')!;
@@ -78,18 +79,24 @@ async function exportAnki(): Promise<void> {
   }
   setStatus('Preparing export…');
   try {
-    await loadDict(chrome.runtime.getURL('cedict.tsv'));
-    // Same display-ready pinyin/gloss the tooltip shows (ranked reading,
-    // cleaned senses, overrides, reduplication fallback) — not raw CC-CEDICT.
-    const rows = words.map((w) => `${w}\t${wordPinyin(w)}\t${bestGloss(w)}`);
-    const blob = new Blob([rows.join('\n')], { type: 'text/tab-separated-values' });
+    await Promise.all([
+      loadDict(chrome.runtime.getURL('cedict.tsv')),
+      loadHsk(chrome.runtime.getURL('hsk.tsv')),
+    ]);
+    // Anki text-import file: header directives target a dedicated deck and the
+    // Basic note type; each card's back carries readings, senses, register
+    // lines, a per-character breakdown, and the HSK level (also as a tag).
+    const blob = new Blob([buildAnkiExport(words)], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'mandarin-known-words.tsv';
+    // .txt: Anki's import file picker doesn't list .tsv
+    a.download = 'mandarin-known-words.txt';
     a.click();
     URL.revokeObjectURL(url);
-    setStatus(`Exported ${words.length.toLocaleString()} words (word / pinyin / definition).`);
+    setStatus(
+      `Exported ${words.length.toLocaleString()} cards — import in Anki to create the "${ANKI_DECK}" deck.`,
+    );
   } catch (err) {
     setStatus(`Export failed: ${(err as Error).message}`);
   }

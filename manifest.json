@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "YT Mandarin Subs",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Smart Mandarin subtitles for YouTube: word-segmented overlay with pinyin, dictionary tooltips, known-word tracking, and display modes (pinyin / dual-sub / listening).",
   "permissions": ["storage"],
   "icons": {

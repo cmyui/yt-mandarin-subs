@@ -20,7 +20,11 @@ glossed with pinyin/definitions, and adapted to your vocabulary level.
   HSK level so you don't mark thousands of words by hand.
 - **Display modes** (toggled from the popup): pinyin above each word, an English
   dual-sub line, and a "listening" mode that blurs words you already know
-  (hover to reveal). Plus **Anki TSV export** of your known words.
+  (hover to reveal). Plus **Anki export** of your known words: a text file with
+  Anki import headers that creates its own "YT Mandarin Subs" deck — card backs
+  carry every reading with senses and register notes, a per-character
+  breakdown, and the HSK level (also as a tag, `hsk1`…`hsk7-9`). Re-importing a
+  newer export updates existing cards instead of duplicating them.
 - **Video difficulty preview** in the popup: what % of the current video's
   spoken words you know, and its most frequent new words (with pinyin + gloss)
   for pre-study.
