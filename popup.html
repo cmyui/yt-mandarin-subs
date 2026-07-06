@@ -30,6 +30,12 @@
       .danger:hover { background: #5c2d2d; }
       hr { border: none; border-top: 1px solid #333; margin: 4px 0 16px; }
       .status { min-height: 16px; color: #8fd0ff; font-size: 12px; }
+      /* "This video" difficulty preview */
+      #video[hidden] { display: none; }
+      .vword { display: flex; gap: 7px; padding: 2px 0; font-size: 12px; align-items: baseline; }
+      .vword b { color: #f2f2f2; font-weight: 600; white-space: nowrap; }
+      .vword .py { color: #8fd0ff; white-space: nowrap; }
+      .vword .gl { color: #a9a9ad; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     </style>
   </head>
   <body>
@@ -42,6 +48,21 @@
       <label><input type="checkbox" id="mode-blurKnown" /> Blur known words (listening)
         <span class="hint">hover a blurred word to reveal it</span>
       </label>
+    </div>
+
+    <!-- Hidden unless the active tab has a Chinese video loaded; the divider
+         lives inside so it hides along with the section. -->
+    <div id="video" hidden>
+      <hr />
+      <div class="section">
+        <h2>This video</h2>
+        <div class="count">
+          You know <b id="v-pct">–</b> of the words spoken
+          (<span id="v-known">0</span>/<span id="v-unique">0</span> unique words)
+        </div>
+        <div class="label" id="v-label" hidden>Most frequent new words:</div>
+        <div id="v-words"></div>
+      </div>
     </div>
 
     <hr />

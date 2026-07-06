@@ -22,6 +22,8 @@ import {
   wordPinyin,
   isRepeatRun,
   segmentLine,
+  videoStats,
+  type VideoStats,
 } from './engine';
 
 export interface RenderCue {
@@ -521,4 +523,11 @@ export function clearCues(): void {
 export function rerenderCurrent(): void {
   currentIdx = -1;
   currentEnIdx = -1;
+}
+
+// Difficulty stats for the currently loaded video (null until a Chinese
+// video's cues and the dictionary are ready). Served to the popup.
+export function currentVideoStats(): VideoStats | null {
+  if (cues.length === 0 || !isLoaded()) return null;
+  return videoStats(cues, isKnown);
 }

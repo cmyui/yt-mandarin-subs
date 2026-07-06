@@ -13,6 +13,59 @@ function refreshCount(): void {
   countEl.textContent = knownCount().toLocaleString();
 }
 
+// --- "This video" difficulty preview. The content script of the active tab
+// computes stats from the loaded cues + known set; here we just render them.
+const VIDEO_STATS_MSG = 'YT_MANDARIN_SUBS/GET_VIDEO_STATS';
+
+interface VideoStatsMsg {
+  tokens: number;
+  knownTokens: number;
+  uniqueWords: number;
+  knownUnique: number;
+  topUnknown: { word: string; count: number; pinyin: string; gloss: string }[];
+}
+
+async function refreshVideoStats(): Promise<void> {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id == null) return;
+    const stats = (await chrome.tabs.sendMessage(tab.id, {
+      type: VIDEO_STATS_MSG,
+    })) as VideoStatsMsg | null;
+    if (!stats || stats.tokens === 0) return; // no Chinese video loaded in this tab
+    document.getElementById('video')!.hidden = false;
+    document.getElementById('v-pct')!.textContent =
+      `${Math.round((100 * stats.knownTokens) / stats.tokens)}%`;
+    document.getElementById('v-known')!.textContent = stats.knownUnique.toLocaleString();
+    document.getElementById('v-unique')!.textContent = stats.uniqueWords.toLocaleString();
+    document.getElementById('v-label')!.hidden = stats.topUnknown.length === 0;
+    const list = document.getElementById('v-words')!;
+    list.textContent = '';
+    for (const w of stats.topUnknown) {
+      const row = document.createElement('div');
+      row.className = 'vword';
+      const word = document.createElement('b');
+      word.textContent = w.word;
+      const py = document.createElement('span');
+      py.className = 'py';
+      py.textContent = w.pinyin;
+      const gl = document.createElement('span');
+      gl.className = 'gl';
+      gl.textContent = w.gloss;
+      row.append(word, py, gl);
+      list.appendChild(row);
+    }
+  } catch {
+    // active tab has no content script (not a YouTube page) — leave hidden
+  }
+}
+
+// The known set syncs to the content script via chrome.storage.onChanged, so
+// refresh shortly after a change here (seeding/reset) to reflect it.
+function refreshVideoStatsSoon(): void {
+  setTimeout(() => void refreshVideoStats(), 250);
+}
+
 function setStatus(msg: string): void {
   statusEl.textContent = msg;
 }
@@ -64,6 +117,7 @@ async function main(): Promise<void> {
       try {
         const total = await seedHSK(level, chrome.runtime.getURL('hsk.tsv'));
         refreshCount();
+        refreshVideoStatsSoon();
         setStatus(`Added HSK ${level === 7 ? '7–9' : `1–${level}`}. Known: ${total.toLocaleString()}.`);
       } catch (err) {
         setStatus(`Seeding failed: ${(err as Error).message}`);
@@ -76,8 +130,11 @@ async function main(): Promise<void> {
   document.getElementById('reset')!.addEventListener('click', async () => {
     await clearKnown();
     refreshCount();
+    refreshVideoStatsSoon();
     setStatus('Known words cleared.');
   });
+
+  void refreshVideoStats();
 }
 
 void main();
