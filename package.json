@@ -1,6 +1,6 @@
 {
   "name": "yt-mandarin-subs",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,12 @@
     "eval": "node scripts/eval.mjs"
   },
   "devDependencies": {
+    "@types/sql.js": "^1.4.11",
     "esbuild": "^0.25.0",
     "typescript": "^5.6.0"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3",
+    "sql.js": "^1.14.1"
   }
 }
