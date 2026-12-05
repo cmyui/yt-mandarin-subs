@@ -1,8 +1,11 @@
 import * as esbuild from 'esbuild';
-import { cpSync, mkdirSync } from 'node:fs';
+import { cpSync, mkdirSync, rmSync } from 'node:fs';
 
 const watch = process.argv.includes('--watch');
 
+// Start from an empty dist/, so a file an earlier build produced and this one
+// does not cannot linger in the loaded extension.
+rmSync('dist', { recursive: true, force: true });
 mkdirSync('dist', { recursive: true });
 cpSync('manifest.json', 'dist/manifest.json');
 cpSync('popup.html', 'dist/popup.html');

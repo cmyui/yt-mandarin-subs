@@ -9,7 +9,7 @@
 //            and print it under each line for reference
 //
 // Caption fetching uses yt-dlp, run ephemerally via `uvx` (install: brew
-// install uv). Downloads are cached in dist/eval/. A local .json3 file can be
+// install uv). Downloads are cached in .cache/eval/. A local .json3 file can be
 // passed instead to skip fetching entirely.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync } from 'node:fs';
@@ -23,7 +23,7 @@ if (!target) {
   process.exit(2);
 }
 
-const CACHE = 'dist/eval';
+const CACHE = '.cache/eval';
 mkdirSync(CACHE, { recursive: true });
 
 function videoIdOf(s) {
