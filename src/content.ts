@@ -85,7 +85,7 @@ window.addEventListener('message', (ev: MessageEvent) => {
     // idempotent). Re-render as each arrives.
     const language = LANGUAGES[data.lang as LangCode];
     if (!language) return;
-    for (const file of language.load(chrome.runtime.getURL)) {
+    for (const file of language.load((name) => chrome.runtime.getURL(name))) {
       file
         .then(rerenderCurrent)
         .catch((err) => console.warn('[MandarinSubs] data load failed:', err));
