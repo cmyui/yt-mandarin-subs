@@ -27,10 +27,11 @@ function log(...args: unknown[]): void {
   console.log(TAG, TAG_STYLE, '', ...args);
 }
 
-// Note: the player-response track also carries a `baseUrl`, but we deliberately
-// don't use it — it lacks a valid pot and returns an empty body (see fetchViaPot
-// / the README's pot notes). We only need the languageCode + label here.
+// Note: we never fetch a track's `baseUrl` — it lacks a valid pot and returns an
+// empty body (see fetchViaPot / the README's pot notes). We only read from its
+// query string which parameters identify the track.
 interface CaptionTrack {
+  baseUrl: string;
   languageCode: string;
   kind?: string;
   name?: { simpleText?: string; runs?: { text: string }[] };
@@ -97,15 +98,26 @@ function noteTimedtextUrl(url: string): void {
   }
 }
 
-async function fetchViaPot(languageCode: string, tlang: string | null): Promise<Cue[] | null> {
+// Query parameters that identify one caption track among a video's tracks. An
+// auto-generated track has kind=asr and a variant; a manual track has neither.
+const TRACK_PARAMS = ['lang', 'kind', 'variant', 'name'];
+
+async function fetchViaPot(track: CaptionTrack, tlang: string | null): Promise<Cue[] | null> {
   if (!potUrl) return null;
   try {
     const u = new URL(potUrl);
+    // The captured URL may be for a different track than the one we want, and
+    // a request that mixes two tracks' identifying parameters returns an empty
+    // body. Take each one from our track's own baseUrl.
+    const own = new URL(track.baseUrl, location.href).searchParams;
+    for (const key of TRACK_PARAMS) {
+      const value = own.get(key);
+      if (value === null) u.searchParams.delete(key);
+      else u.searchParams.set(key, value);
+    }
     u.searchParams.set('fmt', 'json3');
-    u.searchParams.set('lang', languageCode);
     if (tlang) u.searchParams.set('tlang', tlang);
     else u.searchParams.delete('tlang');
-    u.searchParams.delete('kind');
     const body = await fetch(u.toString(), { credentials: 'same-origin' }).then((r) => r.text());
     if (!body) return null;
     const cues = parseJson3(body);
@@ -162,7 +174,7 @@ async function fetchZh(): Promise<void> {
   if (zhFetched || zhInFlight || !chosen || !potUrl) return;
   zhInFlight = true;
   try {
-    const cues = await fetchViaPot(chosen.languageCode, null);
+    const cues = await fetchViaPot(chosen, null);
     if (!cues) return;
     zhFetched = true;
     log(`fetched ${cues.length} cues — overlay ready.`);
@@ -176,7 +188,7 @@ async function fetchEnglish(): Promise<void> {
   if (gotEn || enInFlight || !wantEnglish || !chosen || !potUrl) return;
   enInFlight = true;
   try {
-    const cues = await fetchViaPot(chosen.languageCode, 'en');
+    const cues = await fetchViaPot(chosen, 'en');
     if (!cues) return;
     gotEn = true;
     log(`fetched ${cues.length} English cues (auto-translated, dual-sub).`);

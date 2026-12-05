@@ -171,7 +171,10 @@ machine translation). So `page.ts`:
    to capture any `timedtext` URL for the current video's `v=`.
 2. Refetches that URL as `json3` for the chosen `zh*` track (and `tlang=en` for
    dual-sub), guarding against re-entrancy — our own refetch would otherwise
-   trip the same hook.
+   trip the same hook. The parameters that identify the track (`lang`, `kind`,
+   `variant`, `name`) are taken from the track's own `baseUrl`, because the
+   captured URL may be for a different track. An auto-generated track is only
+   served with its `kind=asr` and `variant`.
 
 The catch: the player fetches the timedtext **lazily** — only when it first
 renders a native caption during playback — so on a fresh open there may be no
