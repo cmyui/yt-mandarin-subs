@@ -8,7 +8,7 @@
 // tooltip; Characters is the per-character breakdown; the HSK level is shown
 // on the card and also emitted as a tag (hsk1..hsk7-9) for filtering.
 
-import { wordView } from './engine';
+import { hskLevelOf, wordView } from './index';
 import { buildApkg, DECK_NAME } from './apkg';
 
 export const ANKI_DECK = DECK_NAME;
@@ -32,7 +32,8 @@ interface Fields {
 }
 
 function fieldsFor(word: string): Fields {
-  const { hskLevel, entries, parts } = wordView(word);
+  const { entries, parts } = wordView(word);
+  const hskLevel = hskLevelOf(word);
 
   // Meaning: every distinct reading's senses, register lines italicized.
   const meaningBlocks = entries.map(({ heading, view }) => {

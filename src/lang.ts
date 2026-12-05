@@ -1,10 +1,20 @@
-// What the engines of both study languages share. A "study language" is the
-// language of the caption track being learned: Mandarin (src/engine.ts) or
-// Vietnamese (src/vi.ts). Each engine segments a caption line into tokens and
-// describes a word as a WordView; the rest of the extension reaches an engine
-// only through its Language object. No DOM or chrome.* dependencies.
+// What the study languages share. A "study language" is the language of the
+// caption track being learned: Mandarin (src/zh/) or Vietnamese (src/vi/).
+// Each one segments a caption line into tokens and describes a word as a
+// WordView, and the rest of the extension reaches it only through its Language
+// object (listed by code in src/languages.ts). No DOM or chrome.* dependencies.
 
 export type LangCode = 'zh' | 'vi';
+
+// The caption-track language codes each study language covers, most preferred
+// first: a track matches a code exactly or as its prefix (zh-TW matches zh).
+// The order of the languages is the order they are tried in when a video has
+// both and the CC menu does not decide. Kept here, apart from the Language
+// objects, because the page script uses it without loading the engines.
+export const TRACK_CODES: Record<LangCode, string[]> = {
+  zh: ['zh-hans', 'zh'],
+  vi: ['vi'],
+};
 
 export interface Token {
   segment: string;
@@ -41,7 +51,9 @@ export interface PartView {
 
 // Everything the UI says about one word token.
 export interface WordView {
-  hskLevel: number | null; // 1–7, where 7 is the combined 7–9 band; null for Vietnamese
+  // A short label shown beside the word, where the language grades its
+  // vocabulary ("HSK 3"); null otherwise.
+  badge: string | null;
   // Each dictionary entry shown for the word, best first. Empty when the word
   // has no entry, or the dictionary has not loaded yet.
   entries: EntryView[];
@@ -109,9 +121,18 @@ export function bestSplit(
   return spans;
 }
 
+// A number written out in the study language, and how that is read aloud where
+// the script does not show it (二百五十五 / èr bǎi wǔ shí wǔ).
+export interface NumberReading {
+  text: string;
+  reading: string;
+}
+
 // A study language, as the overlay, the popup and the eval see it.
 export interface Language {
   code: LangCode;
+  name: string; // in English: "Mandarin", "Vietnamese"
+  fontFamily: string; // CSS font-family for the overlay and tooltip
   // Start fetching the engine's data files (idempotent). One promise per file,
   // so the caller can re-render as each arrives. `url` maps a bundled file
   // name to where it is served.
@@ -135,6 +156,12 @@ export interface Language {
   flatGloss(word: string): string;
   // Is this token a by-product of segmentation rather than a word to learn?
   isMergeArtifact?(word: string): boolean;
+  // How an Arabic numeral is said: as a quantity, and digit by digit (years,
+  // phone numbers). A language that offers this emits 'number' tokens.
+  numberReadings?(numeral: string): {
+    cardinal: NumberReading | null;
+    digitByDigit: NumberReading | null;
+  };
 }
 
 export interface VideoStats {

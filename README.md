@@ -1,8 +1,11 @@
 # YT Mandarin Subs
 
-A Chrome extension for learning Mandarin from YouTube: it takes a video's
-Chinese caption track and re-renders it as smart subtitles — word-segmented,
-glossed with pinyin/definitions, and adapted to your vocabulary level.
+A Chrome extension for learning Mandarin or Vietnamese from YouTube: it takes a
+video's Chinese or Vietnamese caption track and re-renders it as smart
+subtitles — word-segmented, glossed with definitions (and pinyin), and adapted
+to your vocabulary level. The examples below are Mandarin; see
+[Study languages](#study-languages) for what the two share and where they
+differ.
 
 ## What it does
 
@@ -53,7 +56,37 @@ glossed with pinyin/definitions, and adapted to your vocabulary level.
 5. ~~Modes: inline gloss / dual-sub / blur-known-lines; Anki export~~
 6. ~~CC-button-driven overlay (no track manipulation) + per-tab toolbar icon~~
 
-## Known words & HSK
+## Study languages
+
+A study language is the language of the caption track being learned. There are
+two, Mandarin and Vietnamese, and the extension treats them the same way: each
+lives in its own folder (`src/zh/`, `src/vi/`) and exposes one `Language`
+object (`src/lang.ts`), which is all the overlay, the popup and the offline eval
+use. Through it each language supplies how a line is split into words, what a
+word's tooltip says, the form a known word is stored under, its data files, and
+its font.
+
+On a video with a Chinese or Vietnamese track (manual or auto-generated) you get
+the word-segmented overlay, hover tooltips, click-to-mark known words (one set
+per language), dual-sub, listening mode, and the popup's difficulty preview.
+When a video has both, the overlay follows the language of the track selected
+in YouTube's CC menu; with any other track selected it stays on the language it
+is showing, starting with Mandarin.
+
+Some capabilities exist for one language only, because only it has the data or
+the need:
+
+| | Mandarin | Vietnamese |
+|---|---|---|
+| Reading above each word | pinyin | not needed (alphabetic) |
+| Graded vocabulary (badge, seeding) | HSK | none |
+| Breakdown of a word | per character | per syllable |
+| Number readings | yes | no |
+| Anki export | yes | no |
+
+## Mandarin
+
+### Known words & HSK
 
 Click any word in the overlay to toggle whether you "know" it — known words drop
 their underline and stop being flagged. The set lives in `chrome.storage.local`.
@@ -67,7 +100,7 @@ the combined 7–9 band). Regenerate from the
 [complete-hsk-vocabulary](https://github.com/drkameleon/complete-hsk-vocabulary)
 dump: `curl -sL <complete.min.json> -o /tmp/hsk.json && node scripts/build-hsk.mjs /tmp/hsk.json`.
 
-## Dictionary
+### Dictionary
 
 `assets/cedict.tsv` is a compact form of [CC-CEDICT](https://www.mdbg.net/chinese/dictionary?page=cc-cedict)
 (CC-BY-SA), one entry per line as `simplified<TAB>numbered-pinyin<TAB>defs`. It's
@@ -75,7 +108,7 @@ copied to `dist/` at build time and declared as a web-accessible resource, then
 fetched and parsed into a `Map` lazily on the first Chinese video. Regenerate it
 from a fresh CC-CEDICT dump with `node scripts/build-dict.mjs`.
 
-## Segmentation & word frequencies
+### Segmentation & word frequencies
 
 Where a line's words begin and end is genuinely ambiguous in Chinese (no
 spaces), so segmentation is a *guess*, not a rule. We use **maximum-probability
@@ -98,17 +131,14 @@ re-renders as each resource arrives.
 
 ## Vietnamese
 
-Vietnamese is a second study language. On a video with a Vietnamese caption
-track (manual or auto-generated) the overlay segments and defines Vietnamese
-the same way: hover tooltips with each part of speech's senses and a
-per-syllable breakdown, click-to-mark known words, dual-sub, listening mode,
-and the popup's difficulty preview. Vietnamese known words are kept in their own
-set. Pinyin mode, HSK levels and seeding, number readings and the Anki export
-exist for Mandarin only.
+### Dictionary
 
-When a video has both a Chinese and a Vietnamese track, the overlay follows the
-language of the track selected in YouTube's CC menu; with any other track
-selected it shows Mandarin.
+`assets/vi-dict.tsv` (`headword<TAB>part of speech<TAB>sense<TAB>sense…`) is
+built from the Vietnamese entries of English Wiktionary, as extracted by
+[kaikki.org](https://kaikki.org/dictionary/Vietnamese/) (CC BY-SA 4.0).
+Regenerate: `curl -sL <kaikki Vietnamese .jsonl> -o /tmp/vi.jsonl && node scripts/build-vi-dict.mjs /tmp/vi.jsonl`.
+
+### Segmentation & word frequencies
 
 Written Vietnamese puts a space between every syllable, not every word: a word
 is one or more syllables (`sinh viên`, "student", is one word). The engine
@@ -121,20 +151,12 @@ the same word). A capitalized syllable after the first only joins a word the
 dictionary also capitalizes, so `anh Hùng` stays "brother" plus the name Hùng
 rather than `anh hùng`, "hero".
 
-`assets/vi-dict.tsv` (`headword<TAB>part of speech<TAB>sense<TAB>sense…`) is
-built from the Vietnamese entries of English Wiktionary, as extracted by
-[kaikki.org](https://kaikki.org/dictionary/Vietnamese/) (CC BY-SA 4.0).
-Regenerate: `curl -sL <kaikki Vietnamese .jsonl> -o /tmp/vi.jsonl && node scripts/build-vi-dict.mjs /tmp/vi.jsonl`.
-
 `assets/vi-freq.tsv` (`word<TAB>count`, with the corpus total in a `#N=` header)
 holds the word frequencies, counted over the Vietnamese sentences of
 [Tatoeba](https://tatoeba.org) (CC BY 2.0 FR), a conversational corpus. Tatoeba
 is not segmented into words, so the counts come from the engine's own
 segmentation, repeated until they settle. Regenerate (after the dictionary):
 `curl -sL <tatoeba vie_sentences.tsv.bz2> | bunzip2 > /tmp/vie.tsv && node scripts/build-vi-freq.mjs /tmp/vie.tsv`.
-
-Both engines describe a word in the same shape (`src/lang.ts`), which is what
-the tooltip, the Anki card and the eval render.
 
 ## Build
 
@@ -158,8 +180,9 @@ npm run eval -- Dd_Bkbp2k3Q --vi       # a Vietnamese track, through the Vietnam
 npm run eval -- Dd_Bkbp2k3Q --vi --auto  # its auto-generated track, when a manual one exists too
 ```
 
-This runs the *actual* engine (`src/engine.ts` — the same code the overlay
-executes, extracted DOM-free for this purpose) over the video's real caption
+`--zh` (the default) or `--vi` chooses the study language. This runs that
+language's *actual* engine (`src/zh/`, `src/vi/` — the same code the overlay
+executes, DOM-free for this purpose) over the video's real caption
 track, and ends with coverage stats (words with no dictionary entry, ambiguous
 readings). Captions are fetched with yt-dlp via `uvx` (install
 [uv](https://docs.astral.sh/uv/); no permanent yt-dlp install needed) and cached

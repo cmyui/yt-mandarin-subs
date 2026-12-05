@@ -1,11 +1,10 @@
 // Offline eval harness (runs under Node, bundled by scripts/eval.mjs). Feeds a
-// video's real caption track through the actual extension engine (src/engine.ts
-// — the same code the overlay runs) and prints the full breakdown for review:
-// per-line segmentation with each word's pinyin, HSK level, and gloss.
+// video's real caption track through a study language's actual engine (the
+// same code the overlay runs) and prints the full breakdown for review:
+// per-line segmentation with each word's heading, badge, and gloss.
 //
-// Usage (via the orchestrator): node scripts/eval.mjs <videoId|json3> [--words] [--en]
+// Usage (via the orchestrator): node scripts/eval.mjs <videoId|json3> [--zh | --vi] [--words] [--en]
 import { readFile } from 'node:fs/promises';
-import { cardinalReading } from '../src/numbers.ts';
 import { parseJson3 } from '../src/json3.ts';
 import { videoStats } from '../src/lang.ts';
 import { LANGUAGES } from '../src/languages.ts';
@@ -16,16 +15,15 @@ globalThis.fetch = async (p) => new Response(await readFile(String(p)));
 
 const args = process.argv.slice(2);
 const wordsMode = args.includes('--words');
-const viMode = args.includes('--vi');
 const files = args.filter((a) => !a.startsWith('--'));
 const [trackFile, enFile] = files;
 if (!trackFile) {
-  console.error('usage: eval-entry.mjs <track.json3> [en.json3] [--words] [--vi]');
+  console.error('usage: eval-entry.mjs <track.json3> [en.json3] [--zh | --vi] [--words]');
   process.exit(2);
 }
 
 // The study language's engine: how a line is split and what a word says.
-const lang = LANGUAGES[viMode ? 'vi' : 'zh'];
+const lang = Object.values(LANGUAGES).find((l) => args.includes(`--${l.code}`)) ?? LANGUAGES.zh;
 await Promise.all(lang.load((file) => `assets/${file}`));
 
 const cues = parseJson3(await readFile(trackFile, 'utf8'));
@@ -33,13 +31,13 @@ const enCues = enFile ? parseJson3(await readFile(enFile, 'utf8')) : [];
 
 // One row per word from the same structure the tooltip renders (wordView):
 // the best entry's heading (Mandarin: pinyin; Vietnamese: part of speech) and
-// senses, and how many entries are shown.
+// senses, the word's badge, and how many entries are shown.
 function describe(word) {
-  const { hskLevel, entries } = lang.wordView(word);
-  if (entries.length === 0) return { pinyin: '', hsk: hskLevel, gloss: '(no entry)', entries: 0 };
+  const { badge, entries } = lang.wordView(word);
+  if (entries.length === 0) return { heading: '', badge, gloss: '(no entry)', entries: 0 };
   const { heading, view } = entries[0];
   const gloss = view.main + view.groups.map((g) => ` ⟨${g.label}: ${g.text}⟩`).join('');
-  return { pinyin: heading, hsk: hskLevel, gloss, entries: entries.length };
+  return { heading, badge, gloss, entries: entries.length };
 }
 
 function fmtTime(ms) {
@@ -62,11 +60,11 @@ for (const cue of cues) {
       wordTable.set(segment, row);
       if (d.entries === 0) stats.noEntry.set(segment, (stats.noEntry.get(segment) ?? 0) + 1);
       if (d.entries > 1) stats.multiEntry.set(segment, (stats.multiEntry.get(segment) ?? 0) + 1);
-      const hsk = d.hsk !== null ? ` H${d.hsk}` : '';
-      parts.push(`    ${segment}  ${d.pinyin}${hsk}  ${d.gloss}`);
+      const badge = d.badge !== null ? ` [${d.badge}]` : '';
+      parts.push(`    ${segment}  ${d.heading}${badge}  ${d.gloss}`);
     } else if (kind === 'number') {
-      const card = cardinalReading(segment);
-      parts.push(`    ${segment}  ${card ? `${card.hanzi} (${card.pinyin})` : '(number)'}`);
+      const card = lang.numberReadings?.(segment).cardinal;
+      parts.push(`    ${segment}  ${card ? `${card.text} (${card.reading})` : '(number)'}`);
     }
   }
   if (!wordsMode) {
@@ -82,9 +80,9 @@ for (const cue of cues) {
 
 if (wordsMode) {
   const rows = [...wordTable.entries()].sort((a, b) => b[1].count - a[1].count);
-  console.log('count\tword\tpinyin\thsk\tentries\tgloss');
+  console.log('count\tword\theading\tbadge\tentries\tgloss');
   for (const [w, r] of rows) {
-    console.log(`${r.count}\t${w}\t${r.pinyin}\t${r.hsk ?? ''}\t${r.entries}\t${r.gloss}`);
+    console.log(`${r.count}\t${w}\t${r.heading}\t${r.badge ?? ''}\t${r.entries}\t${r.gloss}`);
   }
 }
 
@@ -103,4 +101,4 @@ console.log(`cues: ${stats.cues}, word tokens: ${stats.tokens}, unique words: ${
 const pct = (n) => ((100 * n) / Math.max(1, wordTable.size)).toFixed(1);
 console.log(`no dictionary entry: ${stats.noEntry.size} unique (${pct(stats.noEntry.size)}%)` +
   (stats.noEntry.size ? ` — ${[...stats.noEntry.keys()].join(' ')}` : ''));
-console.log(`multiple ${viMode ? 'entries' : 'readings (ambiguous)'}: ${stats.multiEntry.size} unique (${pct(stats.multiEntry.size)}%)`);
+console.log(`multiple entries: ${stats.multiEntry.size} unique (${pct(stats.multiEntry.size)}%)`);

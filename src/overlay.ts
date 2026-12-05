@@ -5,10 +5,8 @@
 // also used by the offline eval harness); this file owns the DOM.
 
 import { isKnown, toggleKnown } from './known';
-import { cardinalReading, digitReading, isNumeric } from './numbers';
 import { getModes } from './modes';
-import { LANGUAGES } from './languages';
-import { videoStats, type Language, type VideoStats } from './lang';
+import { videoStats, type Language, type NumberReading, type VideoStats } from './lang';
 
 export interface RenderCue {
   startMs: number;
@@ -21,7 +19,7 @@ const OVERLAY_ID = 'mss-overlay';
 const TOOLTIP_ID = 'mss-tooltip';
 
 let cues: RenderCue[] = [];
-let lang: Language = LANGUAGES.zh; // the study language of `cues`
+let lang: Language | null = null; // the study language of `cues`; set with the first cues
 let enCues: RenderCue[] = []; // English translation cues (dual-sub), own timing
 let overlayEl: HTMLDivElement | null = null;
 let lineEl: HTMLDivElement | null = null;
@@ -62,17 +60,11 @@ function ensureStyle(): void {
       padding: 0 6%; box-sizing: border-box;
       pointer-events: none; z-index: 40; text-align: center;
       transition: bottom 0.15s ease;
-      font-family: "PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Hiragino Sans GB",sans-serif;
     }
     /* When the player controls are visible YouTube drops the ytp-autohide
        class; raise the overlay above the control bar, matching native captions. */
     .html5-video-player:not(.ytp-autohide) #${OVERLAY_ID} { bottom: 72px; }
     #${OVERLAY_ID}.mss-hidden { visibility: hidden; }
-    /* Vietnamese: a font that carries its stacked diacritics, so a word is not
-       pieced together from fallback glyphs of the CJK fonts above. */
-    #${OVERLAY_ID}.mss-vi, #${TOOLTIP_ID}.mss-vi {
-      font-family: -apple-system, system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif;
-    }
     #${OVERLAY_ID} .mss-line {
       display: inline-block; max-width: 100%;
       background: rgba(8,8,8,0.78); color: #fff;
@@ -92,9 +84,9 @@ function ensureStyle(): void {
     #${OVERLAY_ID} .mss-word.mss-new { border-bottom-color: rgba(130,190,255,0.75); }
     #${OVERLAY_ID} .mss-word.mss-num { cursor: help; }
     #${OVERLAY_ID} .mss-word:hover { background: rgba(120,180,255,0.35); }
-    /* Pinyin mode: pinyin stacked above each word (inline gloss). */
-    #${OVERLAY_ID} .mss-word.mss-has-py { display: inline-flex; flex-direction: column; align-items: center; vertical-align: bottom; }
-    #${OVERLAY_ID} .mss-py { font-size: 0.5em; line-height: 1.15; font-weight: 400; color: #cfe6ff; white-space: nowrap; }
+    /* Pinyin mode: the word's annotation (pinyin) stacked above it. */
+    #${OVERLAY_ID} .mss-word.mss-annotated { display: inline-flex; flex-direction: column; align-items: center; vertical-align: bottom; }
+    #${OVERLAY_ID} .mss-annotation { font-size: 0.5em; line-height: 1.15; font-weight: 400; color: #cfe6ff; white-space: nowrap; }
     /* Listening mode: blur words you already know; hover to reveal. */
     #${OVERLAY_ID} .mss-word.mss-blur { filter: blur(5px); transition: filter 0.12s; }
     #${OVERLAY_ID} .mss-word.mss-blur:hover { filter: none; }
@@ -113,16 +105,15 @@ function ensureStyle(): void {
       background: rgba(20,20,22,0.97); color: #fff;
       padding: 8px 11px; border-radius: 8px;
       box-shadow: 0 4px 18px rgba(0,0,0,0.55);
-      font-family: "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
     }
     #${TOOLTIP_ID} .mss-tt-word { display: flex; align-items: center; gap: 8px; font-size: 20px; font-weight: 600; line-height: 1.2; }
-    #${TOOLTIP_ID} .mss-tt-hsk { font-size: 11px; font-weight: 600; color: #06263a; background: #8fd0ff; border-radius: 4px; padding: 1px 6px; }
-    #${TOOLTIP_ID} .mss-tt-pinyin { font-size: 14px; color: #8fd0ff; margin-top: 3px; }
+    #${TOOLTIP_ID} .mss-tt-badge { font-size: 11px; font-weight: 600; color: #06263a; background: #8fd0ff; border-radius: 4px; padding: 1px 6px; }
+    #${TOOLTIP_ID} .mss-tt-heading { font-size: 14px; color: #8fd0ff; margin-top: 3px; }
     #${TOOLTIP_ID} .mss-tt-def { font-size: 13px; color: #e8e8e8; margin: 1px 0 6px; }
     /* Register label for grouped senses (euphemistic / colloquial / Taiwan...) */
     #${TOOLTIP_ID} .mss-tt-regtag { font-style: italic; color: #9fb6c9; }
-    #${TOOLTIP_ID} .mss-tt-char { font-size: 13px; color: #e8e8e8; margin: 2px 0; }
-    #${TOOLTIP_ID} .mss-tt-char b { color: #8fd0ff; font-weight: 500; }
+    #${TOOLTIP_ID} .mss-tt-part { font-size: 13px; color: #e8e8e8; margin: 2px 0; }
+    #${TOOLTIP_ID} .mss-tt-part b { color: #8fd0ff; font-weight: 500; }
     #${TOOLTIP_ID} .mss-tt-muted { font-size: 13px; color: #aaa; }
     #${TOOLTIP_ID} .mss-tt-label {
       font-size: 11px; color: #888; margin-top: 6px; padding-top: 5px;
@@ -175,8 +166,8 @@ function ensureOverlay(): boolean {
     });
     resizeObserver.observe(player);
   }
-  overlayEl.classList.toggle('mss-vi', lang.code === 'vi');
-  tooltipEl.classList.toggle('mss-vi', lang.code === 'vi');
+  // Each study language names the fonts that carry its script.
+  if (lang) overlayEl.style.fontFamily = tooltipEl.style.fontFamily = lang.fontFamily;
   return true;
 }
 
@@ -191,27 +182,27 @@ function ttDiv(cls: string, text: string): HTMLDivElement {
   return d;
 }
 
-function buildWordTooltip(word: string): void {
+function buildWordTooltip(lang: Language, word: string): void {
   if (!tooltipEl) return;
-  // What to say about the word is decided in the engine (wordView); this only
-  // lays it out.
-  const { hskLevel, entries, parts } = lang.wordView(word);
+  // What to say about the word is decided by the study language (wordView);
+  // this only lays it out.
+  const { badge, entries, parts } = lang.wordView(word);
 
   const head = document.createElement('div');
   head.className = 'mss-tt-word';
   const wordSpan = document.createElement('span');
   wordSpan.textContent = word;
   head.appendChild(wordSpan);
-  if (hskLevel !== null) {
-    const badge = document.createElement('span');
-    badge.className = 'mss-tt-hsk';
-    badge.textContent = hskLevel === 7 ? 'HSK 7–9' : `HSK ${hskLevel}`;
-    head.appendChild(badge);
+  if (badge !== null) {
+    const badgeEl = document.createElement('span');
+    badgeEl.className = 'mss-tt-badge';
+    badgeEl.textContent = badge;
+    head.appendChild(badgeEl);
   }
   tooltipEl.appendChild(head);
 
   for (const { heading, view } of entries) {
-    tooltipEl.appendChild(ttDiv('mss-tt-pinyin', heading));
+    tooltipEl.appendChild(ttDiv('mss-tt-heading', heading));
     // Main senses on one line; register-tagged senses (euphemistic,
     // colloquial, Taiwan...) each on their own labeled line below.
     if (view.main) tooltipEl.appendChild(ttDiv('mss-tt-def', view.main));
@@ -236,7 +227,7 @@ function buildWordTooltip(word: string): void {
     tooltipEl.appendChild(ttDiv('mss-tt-label', lang.partsLabel));
     for (const { text, entry } of parts) {
       const row = document.createElement('div');
-      row.className = 'mss-tt-char';
+      row.className = 'mss-tt-part';
       if (entry) {
         const b = document.createElement('b');
         b.textContent = entry.heading ? `${text} ${entry.heading}` : text;
@@ -254,34 +245,37 @@ function buildWordTooltip(word: string): void {
   );
 }
 
-function buildNumberTooltip(word: string): void {
+function buildNumberTooltip(
+  numeral: string,
+  { cardinal, digitByDigit }: { cardinal: NumberReading | null; digitByDigit: NumberReading | null },
+): void {
   if (!tooltipEl) return;
   const head = document.createElement('div');
   head.className = 'mss-tt-word';
   const wordSpan = document.createElement('span');
-  wordSpan.textContent = word;
+  wordSpan.textContent = numeral;
   head.appendChild(wordSpan);
   tooltipEl.appendChild(head);
 
-  const card = cardinalReading(word);
-  if (card) {
-    tooltipEl.appendChild(ttDiv('mss-tt-pinyin', card.hanzi));
-    tooltipEl.appendChild(ttDiv('mss-tt-def', card.pinyin));
+  if (cardinal) {
+    tooltipEl.appendChild(ttDiv('mss-tt-heading', cardinal.text));
+    tooltipEl.appendChild(ttDiv('mss-tt-def', cardinal.reading));
   }
-  const dig = digitReading(word);
-  if (dig && (!card || dig.hanzi !== card.hanzi)) {
-    tooltipEl.appendChild(ttDiv('mss-tt-char', `digit by digit: ${dig.hanzi} (${dig.pinyin})`));
+  if (digitByDigit && digitByDigit.text !== cardinal?.text) {
+    tooltipEl.appendChild(
+      ttDiv('mss-tt-part', `digit by digit: ${digitByDigit.text} (${digitByDigit.reading})`),
+    );
   }
-  if (!card && !dig) tooltipEl.appendChild(ttDiv('mss-tt-muted', 'number'));
+  if (!cardinal && !digitByDigit) tooltipEl.appendChild(ttDiv('mss-tt-muted', 'number'));
 }
 
-function showTooltip(word: string, span: HTMLElement): void {
+// Show the tooltip the given builder fills in, positioned by the token's span.
+function showTooltip(span: HTMLElement, build: () => void): void {
   const player = getPlayer();
   if (!tooltipEl || !player) return;
 
   tooltipEl.textContent = '';
-  if (isNumeric(word)) buildNumberTooltip(word);
-  else buildWordTooltip(word);
+  build();
 
   // Position above the word (or below if there's no room), clamped to the player.
   tooltipEl.style.display = 'block';
@@ -297,7 +291,7 @@ function showTooltip(word: string, span: HTMLElement): void {
 }
 
 // Render a line as a mix of hoverable word spans and plain text.
-function renderLine(container: HTMLElement, text: string): void {
+function renderLine(lang: Language, container: HTMLElement, text: string): void {
   container.textContent = '';
   const modes = getModes();
   for (const { segment, kind } of lang.segmentLine(text)) {
@@ -308,28 +302,33 @@ function renderLine(container: HTMLElement, text: string): void {
       if (modes.blurKnown && known) cls += ' mss-blur';
       span.className = cls;
       if (modes.pinyin && lang.annotation) {
-        span.classList.add('mss-has-py');
+        span.classList.add('mss-annotated');
         const py = document.createElement('span');
-        py.className = 'mss-py';
+        py.className = 'mss-annotation';
         py.textContent = lang.annotation(segment);
         span.appendChild(py);
         span.appendChild(document.createTextNode(segment));
       } else {
         span.textContent = segment;
       }
-      span.addEventListener('mouseenter', () => showTooltip(segment, span));
+      span.addEventListener('mouseenter', () =>
+        showTooltip(span, () => buildWordTooltip(lang, segment)),
+      );
       span.addEventListener('mouseleave', hideTooltip);
       span.addEventListener('click', () => {
         void toggleKnown(lang.code, segment);
         rerenderCurrent(); // reflect the new known/unknown state immediately
       });
       container.appendChild(span);
-    } else if (kind === 'number') {
+    } else if (kind === 'number' && lang.numberReadings) {
       // Numbers get a hover reading but aren't part of known-word tracking.
+      const readings = lang.numberReadings(segment);
       const span = document.createElement('span');
       span.className = 'mss-word mss-num';
       span.textContent = segment;
-      span.addEventListener('mouseenter', () => showTooltip(segment, span));
+      span.addEventListener('mouseenter', () =>
+        showTooltip(span, () => buildNumberTooltip(segment, readings)),
+      );
       span.addEventListener('mouseleave', hideTooltip);
       container.appendChild(span);
     } else {
@@ -371,7 +370,7 @@ function loop(): void {
       currentIdx = idx;
       hideTooltip();
       const text = idx >= 0 ? cues[idx].text : '';
-      if (text) renderLine(lineEl, text);
+      if (text && lang) renderLine(lang, lineEl, text);
       else lineEl.textContent = '';
       overlayEl.classList.toggle('mss-hidden', text.length === 0);
     }
@@ -471,6 +470,7 @@ export function rerenderCurrent(): void {
 // dictionary, and the frequency table — which the information-weighted
 // metrics depend on — are ready). Served to the popup.
 export function currentVideoStats(): VideoStats | null {
-  if (cues.length === 0 || !lang.dictLoaded() || !lang.freqLoaded()) return null;
-  return videoStats(lang, cues, (word) => isKnown(lang.code, word));
+  const language = lang;
+  if (!language || cues.length === 0 || !language.dictLoaded() || !language.freqLoaded()) return null;
+  return videoStats(language, cues, (word) => isKnown(language.code, word));
 }
