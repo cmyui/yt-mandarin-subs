@@ -5,13 +5,10 @@
 //
 // Usage (via the orchestrator): node scripts/eval.mjs <videoId|json3> [--words] [--en]
 import { readFile } from 'node:fs/promises';
-import { loadDict } from '../src/dict.ts';
-import { loadHsk } from '../src/hsk.ts';
-import { loadFreq } from '../src/freq.ts';
 import { cardinalReading } from '../src/numbers.ts';
 import { parseJson3 } from '../src/json3.ts';
-import * as eng from '../src/engine.ts';
-import { loadViDict, loadViFreq, viSegmentLine, viWordView } from '../src/vi.ts';
+import { videoStats } from '../src/lang.ts';
+import { LANGUAGES } from '../src/languages.ts';
 
 // The data loaders fetch() their TSVs (in the extension: web-accessible
 // resources). Under Node, serve local files through the same interface.
@@ -27,19 +24,9 @@ if (!trackFile) {
   process.exit(2);
 }
 
-if (viMode) {
-  await Promise.all([loadViDict('assets/vi-dict.tsv'), loadViFreq('assets/vi-freq.tsv')]);
-} else {
-  await Promise.all([
-    loadDict('assets/cedict.tsv'),
-    loadHsk('assets/hsk.tsv'),
-    loadFreq('assets/freq.tsv'),
-  ]);
-}
 // The study language's engine: how a line is split and what a word says.
-const lang = viMode
-  ? { segmentLine: viSegmentLine, wordView: viWordView }
-  : { segmentLine: eng.segmentLine, wordView: eng.wordView };
+const lang = LANGUAGES[viMode ? 'vi' : 'zh'];
+await Promise.all(lang.load((file) => `assets/${file}`));
 
 const cues = parseJson3(await readFile(trackFile, 'utf8'));
 const enCues = enFile ? parseJson3(await readFile(enFile, 'utf8')) : [];
@@ -103,10 +90,10 @@ if (wordsMode) {
 
 console.log(`--- stats ---`);
 console.log(`cues: ${stats.cues}, word tokens: ${stats.tokens}, unique words: ${wordTable.size}`);
-if (!viMode) {
+{
   // Difficulty metrics with an empty known set — the same numbers the popup
   // computes against the user's words, useful for regression diffs.
-  const vs = eng.videoStats(cues, () => false, 12);
+  const vs = videoStats(lang, cues, () => false, 12);
   console.log(
     `difficulty: info ${Math.round(vs.infoTotal)} bits-ish over ${vs.tokens} tokens, ` +
       `${vs.linesTotal} lines, learn ${vs.wordsTo95} words for 95% coverage`,

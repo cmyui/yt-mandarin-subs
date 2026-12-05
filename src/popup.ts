@@ -1,17 +1,20 @@
-// Browser-action popup: display-mode toggles, known-word count, HSK seeding,
-// Anki export, and reset. Writes to chrome.storage.local; the content script
-// picks up changes and re-renders live.
+// Browser-action popup: display-mode toggles, known-word counts per study
+// language, HSK seeding and Anki export (Mandarin), and reset. Writes to
+// chrome.storage.local; the content script picks up changes and re-renders live.
 import { initKnown, knownCount, seedHSK, clearKnown, getKnownWords } from './known';
 import { initModes, getModes, setMode, type Modes } from './modes';
 import { loadDict } from './dict';
 import { loadHsk } from './hsk';
 import { buildAnkiPackage, ANKI_DECK } from './anki';
+import type { LangCode } from './lang';
 
-const countEl = document.getElementById('count')!;
+const NAMES: Record<LangCode, string> = { zh: 'Mandarin', vi: 'Vietnamese' };
 const statusEl = document.getElementById('status')!;
 
 function refreshCount(): void {
-  countEl.textContent = knownCount().toLocaleString();
+  for (const lang of Object.keys(NAMES) as LangCode[]) {
+    document.getElementById(`count-${lang}`)!.textContent = knownCount(lang).toLocaleString();
+  }
 }
 
 // --- "This video" difficulty preview. The content script of the active tab
@@ -31,7 +34,7 @@ interface VideoStatsMsg {
   wordsTo95: number;
   themeKnown: number;
   themeTotal: number;
-  topUnknown: { word: string; count: number; pinyin: string; gloss: string }[];
+  topUnknown: { word: string; count: number; annotation: string; gloss: string }[];
 }
 
 async function refreshVideoStats(): Promise<void> {
@@ -41,7 +44,7 @@ async function refreshVideoStats(): Promise<void> {
     const stats = (await chrome.tabs.sendMessage(tab.id, {
       type: VIDEO_STATS_MSG,
     })) as VideoStatsMsg | null;
-    if (!stats || stats.tokens === 0) return; // no Chinese video loaded in this tab
+    if (!stats || stats.tokens === 0) return; // no study-language video loaded in this tab
     const pct = (a: number, b: number) => `${Math.round((100 * a) / Math.max(1, b))}%`;
     document.getElementById('video')!.hidden = false;
     document.getElementById('v-pct')!.textContent = pct(stats.knownTokens, stats.tokens);
@@ -64,7 +67,7 @@ async function refreshVideoStats(): Promise<void> {
       word.textContent = w.word;
       const py = document.createElement('span');
       py.className = 'py';
-      py.textContent = w.pinyin;
+      py.textContent = w.annotation;
       const gl = document.createElement('span');
       gl.className = 'gl';
       gl.textContent = w.gloss;
@@ -87,7 +90,7 @@ function setStatus(msg: string): void {
 }
 
 async function exportAnki(): Promise<void> {
-  const words = getKnownWords();
+  const words = getKnownWords('zh');
   if (words.length === 0) {
     setStatus('No known words to export yet.');
     return;
@@ -148,11 +151,14 @@ async function main(): Promise<void> {
 
   document.getElementById('export-anki')!.addEventListener('click', () => void exportAnki());
 
-  document.getElementById('reset')!.addEventListener('click', async () => {
-    await clearKnown();
-    refreshCount();
-    refreshVideoStatsSoon();
-    setStatus('Known words cleared.');
+  document.querySelectorAll<HTMLButtonElement>('button[data-reset]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const lang = btn.dataset.reset as LangCode;
+      await clearKnown(lang);
+      refreshCount();
+      refreshVideoStatsSoon();
+      setStatus(`${NAMES[lang]} known words cleared.`);
+    });
   });
 
   void refreshVideoStats();

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "YT Mandarin Subs",
-  "version": "0.8.0",
-  "description": "Smart Mandarin subtitles for YouTube: word-segmented overlay with pinyin, dictionary tooltips, known-word tracking, and display modes (pinyin / dual-sub / listening).",
+  "version": "0.9.0",
+  "description": "Smart Mandarin and Vietnamese subtitles for YouTube: word-segmented overlay with dictionary tooltips, pinyin, known-word tracking, and display modes (pinyin / dual-sub / listening).",
   "permissions": ["storage"],
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
@@ -27,7 +27,7 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["cedict.tsv", "hsk.tsv", "freq.tsv"],
+      "resources": ["cedict.tsv", "hsk.tsv", "freq.tsv", "vi-dict.tsv", "vi-freq.tsv"],
       "matches": ["https://www.youtube.com/*"]
     }
   ],

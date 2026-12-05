@@ -11,9 +11,8 @@ import {
   currentVideoStats,
   type RenderCue,
 } from './overlay';
-import { loadDict } from './dict';
-import { loadHsk } from './hsk';
-import { loadFreq } from './freq';
+import { LANGUAGES } from './languages';
+import type { LangCode } from './lang';
 import { initKnown, onKnownChanged } from './known';
 import { initModes, getModes, onModesChanged } from './modes';
 
@@ -82,17 +81,15 @@ window.addEventListener('message', (ev: MessageEvent) => {
   } else if (data?.type === ENGLISH_MSG && Array.isArray(data.cues)) {
     setEnglishCues(data.cues as RenderCue[]);
   } else if (data?.type === CUES_MSG && Array.isArray(data.cues)) {
-    // Load the dictionary + HSK + frequency tables lazily on the first Chinese
-    // video (all idempotent). Re-render as each arrives.
-    loadDict(chrome.runtime.getURL('cedict.tsv'))
-      .then(rerenderCurrent)
-      .catch((err) => console.warn('[MandarinSubs] dictionary load failed:', err));
-    loadHsk(chrome.runtime.getURL('hsk.tsv'))
-      .then(rerenderCurrent)
-      .catch((err) => console.warn('[MandarinSubs] HSK load failed:', err));
-    loadFreq(chrome.runtime.getURL('freq.tsv'))
-      .then(rerenderCurrent)
-      .catch((err) => console.warn('[MandarinSubs] frequency load failed:', err));
-    setCues(data.cues as RenderCue[]);
+    // Load the study language's data files lazily on its first video (all
+    // idempotent). Re-render as each arrives.
+    const language = LANGUAGES[data.lang as LangCode];
+    if (!language) return;
+    for (const file of language.load((name) => chrome.runtime.getURL(name))) {
+      file
+        .then(rerenderCurrent)
+        .catch((err) => console.warn('[MandarinSubs] data load failed:', err));
+    }
+    setCues(data.cues as RenderCue[], language);
   }
 });
