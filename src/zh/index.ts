@@ -1,14 +1,16 @@
-// The pure Mandarin "engine": word segmentation and gloss/pinyin selection.
-// No DOM or chrome.* dependencies, so the exact code that drives the overlay
-// can also run under Node for offline evaluation (scripts/eval.mjs).
-// Rendering (overlay, tooltips) lives in src/overlay.ts.
+// Mandarin as a study language: word segmentation and what a word says
+// (gloss and pinyin selection). Pure (no DOM or chrome.* dependencies), like
+// its Vietnamese counterpart in src/vi/index.ts, so the exact code that drives
+// the overlay also runs under Node for offline evaluation (scripts/eval.mjs).
+// The dictionary is in ./dict, the word frequencies in ./freq, HSK levels in
+// ./hsk.
 
 import { lookup, isLoaded, has, loadDict, type DictEntry } from './dict';
 import { pinyinNumToDiacritic } from './pinyin';
 import { getOverride } from './overrides';
 import { freqLoaded, loadFreq, wordLogProb } from './freq';
 import { hskLevel, loadHsk } from './hsk';
-import { isNumeric } from './numbers';
+import { cardinalReading, digitReading, isNumeric } from './numbers';
 import {
   MAX_SENSES,
   bestSplit,
@@ -19,7 +21,7 @@ import {
   type PartView,
   type Token,
   type WordView,
-} from './lang';
+} from '../lang';
 
 const HAN_RE = /[㐀-鿿]/; // CJK ideographs
 
@@ -78,7 +80,7 @@ const HUSK_RE = /^\(?\s*(?:also|old|Taiwan|colloquial|coll\.)?\s*pr\.(?:\s*etc\.
 // fragments. Leading usage notes are still stripped from the front of the
 // result. Falls back to the original if cleaning would leave nothing (e.g. a
 // word whose whole definition is a parenthetical grammatical note).
-export function cleanGloss(text: string): string {
+function cleanGloss(text: string): string {
   const senses = text
     .split(/\s*;\s*/)
     .map(cleanSense)
@@ -117,7 +119,7 @@ function senseCount(e: DictEntry): number {
 
 // Rank entries best-first: lowest penalty, then most senses (a richer entry is
 // usually the more common reading — a good local proxy for frequency).
-export function rankEntries(entries: DictEntry[]): DictEntry[] {
+function rankEntries(entries: DictEntry[]): DictEntry[] {
   return [...entries].sort(
     (a, b) => entryPenalty(a) - entryPenalty(b) || senseCount(b) - senseCount(a),
   );
@@ -125,7 +127,7 @@ export function rankEntries(entries: DictEntry[]): DictEntry[] {
 
 // Pick the best entry for a character, optionally constrained to a reading
 // (the syllable it takes inside the surrounding word).
-export function pickEntry(entries: DictEntry[], syllable?: string): DictEntry {
+function pickEntry(entries: DictEntry[], syllable?: string): DictEntry {
   let candidates = entries;
   if (syllable) {
     const matches = entries.filter((e) => e.pinyin.toLowerCase() === syllable.toLowerCase());
@@ -154,7 +156,7 @@ function resolveGloss(gloss: string): string {
 
 // Cleaned, cross-reference-resolved gloss ready for display, capped to the
 // leading senses ("…" marks the cut).
-export function displayGloss(defs: string[]): string {
+function displayGloss(defs: string[]): string {
   const gloss = resolveGloss(cleanGloss(defs.join('; ')));
   const senses = gloss.split('; ');
   return senses.length > MAX_SENSES ? `${senses.slice(0, MAX_SENSES).join('; ')}; …` : gloss;
@@ -199,7 +201,7 @@ function splitRegister(sense: string): { text: string; labels: string[] } {
 
 // The tooltip's structured gloss: main senses on one line, register-tagged
 // senses grouped onto labeled lines below.
-export function glossView(defs: string[]): GlossView {
+function glossView(defs: string[]): GlossView {
   const gloss = resolveGloss(cleanGloss(defs.join('; ')));
   const senses: { text: string; labels: string[] }[] = [];
   for (const sense of gloss.split('; ')) {
@@ -217,7 +219,7 @@ export function glossView(defs: string[]): GlossView {
 // glosses resolve to exactly the main entry's text — so duplicates only become
 // detectable AFTER cross-reference resolution. ~2100 simplified words carry
 // such same-pinyin sibling rows.
-export function entryViews(entries: DictEntry[]): EntryView[] {
+function entryViews(entries: DictEntry[]): EntryView[] {
   const out: EntryView[] = [];
   const seen = new Set<string>();
   for (const e of rankEntries(entries)) {
@@ -234,7 +236,7 @@ export function entryViews(entries: DictEntry[]): EntryView[] {
 // Pinyin for a reduplication, sized to the actual token: cycle the doubled
 // form's syllables so the syllable count matches the character count — 哈哈哈 →
 // "hā hā hā", 谢谢谢谢 → "xiè xie xiè xie" (which also preserves the tone pattern).
-export function repeatRunPinyin(word: string): string | null {
+function repeatRunPinyin(word: string): string | null {
   const chars = [...word];
   if (chars.length < 2 || !chars.every((c) => c === chars[0])) return null;
   const doubled = lookup(chars[0] + chars[0]);
@@ -254,7 +256,7 @@ export function repeatRunPinyin(word: string): string | null {
 // "to do"). Returns the base character's ranked entries for that fallback, or
 // null when it doesn't apply (not a reduplication, or the word/doubled form
 // has its own entry — 谢谢谢谢 → 谢谢 is handled by the normal path).
-export function redupFallbackEntries(word: string): DictEntry[] | null {
+function redupFallbackEntries(word: string): DictEntry[] | null {
   const chars = [...word];
   if (chars.length < 2 || !isRepeatRun(word)) return null;
   if (lookup(word) || lookup(chars[0] + chars[0])) return null;
@@ -274,6 +276,12 @@ function glossKeyOf(word: string): string {
 // character (see redupFallbackEntries).
 function redupGloss(word: string, base: DictEntry[]): string {
   return `reduplication of ${[...word][0]} · ${displayGloss(base[0].defs)}`;
+}
+
+// A word's HSK level (1–7, where 7 is the combined 7–9 band), or null. A
+// reduplication takes the level of its doubled form, else of its character.
+export function hskLevelOf(word: string): number | null {
+  return hskLevel(glossKeyOf(word)) ?? (redupFallbackEntries(word) ? hskLevel([...word][0]) : null);
 }
 
 // What the UI says about one Mandarin word token: each distinct reading with
@@ -335,8 +343,9 @@ export function wordView(word: string): WordView {
     });
   }
 
+  const level = hskLevelOf(word);
   return {
-    hskLevel: hskLevel(key) ?? (redupFb ? hskLevel(chars[0]) : null),
+    badge: level === null ? null : level === 7 ? 'HSK 7–9' : `HSK ${level}`,
     entries,
     parts,
   };
@@ -345,7 +354,7 @@ export function wordView(word: string): WordView {
 // Best flat gloss for a word, with the same priority as wordView. Empty string
 // when nothing is known. Used where one display-ready line is needed (word
 // lists), so register tags stay inline rather than split into groups.
-export function bestGloss(word: string): string {
+function bestGloss(word: string): string {
   const key = glossKeyOf(word);
   const ov = getOverride(key);
   if (ov) return ov.gloss;
@@ -357,7 +366,7 @@ export function bestGloss(word: string): string {
 }
 
 // Word-level pinyin (tone marks) for the inline-gloss / pinyin mode.
-export function wordPinyin(word: string): string {
+function wordPinyin(word: string): string {
   const ov = getOverride(word);
   if (ov) return ov.pinyin;
   const rr = repeatRunPinyin(word);
@@ -411,7 +420,7 @@ function greedyHan(s: string): string[] {
 
 // Collapse reduplicated onomatopoeia — a run of the same character (哈哈哈,
 // 呵呵呵) — into one token, rather than the segmenter's arbitrary 哈哈 / 哈 split.
-export function isRepeatRun(s: string): boolean {
+function isRepeatRun(s: string): boolean {
   const chars = [...s];
   return chars.length > 0 && chars.every((c) => c === chars[0]);
 }
@@ -431,7 +440,7 @@ function mergeRepeats(words: string[]): string[] {
 // Split a line into tokens: Chinese runs (segmented by word), numeric runs, and
 // other runs (punctuation/latin). Before the dictionary loads we fall back to
 // Intl.Segmenter so something renders immediately.
-export function segmentLine(text: string): Token[] {
+function segmentLine(text: string): Token[] {
   if (!isLoaded()) {
     return [...segmenter.segment(text)].map((s) => ({
       segment: s.segment,
@@ -481,6 +490,8 @@ function knownKey(word: string): string {
 
 export const zh: Language = {
   code: 'zh',
+  name: 'Mandarin',
+  fontFamily: '"PingFang SC","Microsoft YaHei","Noto Sans CJK SC","Hiragino Sans GB",sans-serif',
   load: (url) => [loadDict(url('cedict.tsv')), loadHsk(url('hsk.tsv')), loadFreq(url('freq.tsv'))],
   dictLoaded: isLoaded,
   freqLoaded,
@@ -494,4 +505,10 @@ export const zh: Language = {
   flatGloss: bestGloss,
   // A run of one character (对对对) is the segmenter gluing repeats together.
   isMergeArtifact: (word) => [...word].length > 1 && isRepeatRun(word),
+  numberReadings: (numeral) => {
+    const [cardinal, digitByDigit] = [cardinalReading(numeral), digitReading(numeral)].map(
+      (r) => r && { text: r.hanzi, reading: r.pinyin },
+    );
+    return { cardinal, digitByDigit };
+  },
 };

@@ -33,3 +33,8 @@ export function loadHsk(url: string): Promise<void> {
 export function hskLevel(word: string): number | null {
   return levels?.get(word) ?? null;
 }
+
+// Every word graded at or below a level. Empty until the table has loaded.
+export function wordsUpToLevel(maxLevel: number): string[] {
+  return [...(levels ?? [])].filter(([, level]) => level <= maxLevel).map(([word]) => word);
+}

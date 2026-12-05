@@ -4,7 +4,7 @@
 // Design: we leave the user's caption choice alone — we never change which
 // track is selected, toggle the CC button, or persist a caption state. Instead
 // we (a) capture a pot-bearing timedtext URL from whatever request the player
-// makes when captions are on, (b) refetch the Chinese (and, for dual-sub,
+// makes when captions are on, (b) refetch the study-language track (and, for dual-sub,
 // English) via that URL — the pot is per-video and valid for a refetch /
 // translation — and (c) poll the player's caption on/off state and post it.
 // The only nudge we make is asking the player to reload the *current* track
@@ -17,7 +17,7 @@
 // video has both, we follow the language of the track the user has selected in
 // the CC menu.
 import { parseJson3, type Cue } from './json3';
-import type { LangCode } from './lang';
+import { TRACK_CODES, type LangCode } from './lang';
 
 const CUES_MSG = 'YT_MANDARIN_SUBS/CUES';
 const ENGLISH_MSG = 'YT_MANDARIN_SUBS/ENGLISH';
@@ -80,25 +80,27 @@ function trackLabel(t: CaptionTrack): string {
   return `${name} [${t.languageCode}${t.kind === 'asr' ? ', auto' : ''}]`;
 }
 
-// The study language a caption track is in, from its language code (zh,
-// zh-Hans, zh-TW...; vi, vi-VN), or null for any other language.
-function studyLanguage(languageCode: string | undefined): LangCode | null {
+const LANGS = Object.keys(TRACK_CODES) as LangCode[];
+
+// How well a caption track's language code suits a study language: the index
+// of the first of the language's codes it matches (exactly, or as a prefix:
+// zh-TW matches zh), so lower is better; -1 when it is another language.
+function trackRank(languageCode: string | undefined, lang: LangCode): number {
   const code = (languageCode ?? '').toLowerCase();
-  if (code.startsWith('zh')) return 'zh';
-  if (code === 'vi' || code.startsWith('vi-')) return 'vi';
-  return null;
+  return TRACK_CODES[lang].findIndex((c) => code === c || code.startsWith(`${c}-`));
+}
+
+// The study language a caption track is in, or null for any other language.
+function studyLanguage(languageCode: string | undefined): LangCode | null {
+  return LANGS.find((lang) => trackRank(languageCode, lang) >= 0) ?? null;
 }
 
 // The best track of a study language: a manual one over an auto-generated one,
-// and Simplified Chinese among manual Chinese tracks.
+// then the language's most preferred code, then the video's own order.
 function pickTrack(tracks: CaptionTrack[], lang: LangCode): CaptionTrack | null {
-  const own = tracks.filter((t) => studyLanguage(t.languageCode) === lang);
-  return (
-    own.find((t) => t.kind !== 'asr' && t.languageCode.toLowerCase() === 'zh-hans') ??
-    own.find((t) => t.kind !== 'asr') ??
-    own[0] ??
-    null
-  );
+  const cost = (t: CaptionTrack) => (t.kind === 'asr' ? 100 : 0) + trackRank(t.languageCode, lang);
+  const own = tracks.filter((t) => trackRank(t.languageCode, lang) >= 0);
+  return own.sort((a, b) => cost(a) - cost(b))[0] ?? null;
 }
 
 // --- Pot capture. Remember a pot-bearing timedtext URL for the current video
@@ -238,13 +240,13 @@ function selectedTrack(): { languageCode?: string } | null {
 
 // Which study language to show. The language of the selected track when it is
 // a study language this video has; otherwise what we are already showing;
-// otherwise Mandarin before Vietnamese.
+// otherwise the first study language the video has a track in.
 function wantedLanguage(selected: { languageCode?: string } | null): LangCode | null {
   const has = (lang: LangCode | null) => lang !== null && pickTrack(tracks, lang) !== null;
   const ofSelected = studyLanguage(selected?.languageCode);
   if (has(ofSelected)) return ofSelected;
   if (has(study)) return study;
-  return has('zh') ? 'zh' : has('vi') ? 'vi' : null;
+  return LANGS.find(has) ?? null;
 }
 
 // The player fetches the timedtext lazily — only when it first renders a native
@@ -272,7 +274,7 @@ function announce(): void {
   log(`video: "${pr.videoDetails?.title ?? ''}" (${id})`);
   if (tracks.length > 0) log(`available tracks: ${tracks.map(trackLabel).join(' | ')}`);
   if (wantedLanguage(null) === null) {
-    log('no Chinese or Vietnamese caption track — leaving YouTube captions alone.');
+    log('no study-language caption track — leaving YouTube captions alone.');
   }
 }
 

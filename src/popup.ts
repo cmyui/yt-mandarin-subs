@@ -1,18 +1,18 @@
-// Browser-action popup: display-mode toggles, known-word counts per study
-// language, HSK seeding and Anki export (Mandarin), and reset. Writes to
-// chrome.storage.local; the content script picks up changes and re-renders live.
-import { initKnown, knownCount, seedHSK, clearKnown, getKnownWords } from './known';
+// Browser-action popup: display-mode toggles, and per study language the
+// known-word count and reset. Mandarin also has HSK seeding and an Anki export.
+// Writes to chrome.storage.local; the content script picks up changes and
+// re-renders live.
+import { initKnown, knownCount, addKnown, clearKnown, getKnownWords } from './known';
 import { initModes, getModes, setMode, type Modes } from './modes';
-import { loadDict } from './dict';
-import { loadHsk } from './hsk';
-import { buildAnkiPackage, ANKI_DECK } from './anki';
+import { LANGUAGES } from './languages';
+import { loadHsk, wordsUpToLevel } from './zh/hsk';
+import { buildAnkiPackage, ANKI_DECK } from './zh/anki';
 import type { LangCode } from './lang';
 
-const NAMES: Record<LangCode, string> = { zh: 'Mandarin', vi: 'Vietnamese' };
 const statusEl = document.getElementById('status')!;
 
 function refreshCount(): void {
-  for (const lang of Object.keys(NAMES) as LangCode[]) {
+  for (const lang of Object.keys(LANGUAGES) as LangCode[]) {
     document.getElementById(`count-${lang}`)!.textContent = knownCount(lang).toLocaleString();
   }
 }
@@ -97,10 +97,7 @@ async function exportAnki(): Promise<void> {
   }
   setStatus('Preparing export…');
   try {
-    await Promise.all([
-      loadDict(chrome.runtime.getURL('cedict.tsv')),
-      loadHsk(chrome.runtime.getURL('hsk.tsv')),
-    ]);
+    await Promise.all(LANGUAGES.zh.load(chrome.runtime.getURL));
     // One complete .apkg: note type (with spoken-word TTS template), deck, and
     // all cards. Importing it again later updates existing cards in place.
     const pkg = await buildAnkiPackage(words);
@@ -139,7 +136,8 @@ async function main(): Promise<void> {
       if (Number.isNaN(level)) return;
       setStatus('Seeding…');
       try {
-        const total = await seedHSK(level, chrome.runtime.getURL('hsk.tsv'));
+        await loadHsk(chrome.runtime.getURL('hsk.tsv'));
+        const total = await addKnown('zh', wordsUpToLevel(level));
         refreshCount();
         refreshVideoStatsSoon();
         setStatus(`Added HSK ${level === 7 ? '7–9' : `1–${level}`}. Known: ${total.toLocaleString()}.`);
@@ -157,7 +155,7 @@ async function main(): Promise<void> {
       await clearKnown(lang);
       refreshCount();
       refreshVideoStatsSoon();
-      setStatus(`${NAMES[lang]} known words cleared.`);
+      setStatus(`${LANGUAGES[lang].name} known words cleared.`);
     });
   });
 

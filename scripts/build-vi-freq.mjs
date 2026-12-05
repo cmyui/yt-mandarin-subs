@@ -17,18 +17,25 @@ const MAX_ROUNDS = 10;
 
 // Load the TypeScript engine (the same code the extension runs) into this script.
 const bundle = await esbuild.build({
-  entryPoints: ['src/vi.ts'],
+  stdin: {
+    contents: `
+      export { vi } from './src/vi/index.ts';
+      export { loadDict } from './src/vi/dict.ts';
+      export { setFreq } from './src/vi/freq.ts';`,
+    resolveDir: process.cwd(),
+    loader: 'ts',
+  },
   bundle: true,
   format: 'esm',
   platform: 'node',
   write: false,
 });
-const engine = await import(
+const { vi, loadDict, setFreq } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 // The engine fetch()es its data; under Node, serve local files the same way.
 globalThis.fetch = async (p) => new Response(await readFile(String(p)));
-await engine.loadViDict('assets/vi-dict.tsv');
+await loadDict('assets/vi-dict.tsv');
 
 const sentences = readFileSync(src, 'utf8')
   .split('\n')
@@ -40,10 +47,10 @@ function count() {
   const words = new Map();
   let total = 0;
   for (const sentence of sentences) {
-    for (const { segment, kind } of engine.viSegmentLine(sentence)) {
+    for (const { segment, kind } of vi.segmentLine(sentence)) {
       if (kind !== 'word') continue;
       total++;
-      const key = engine.viKey(segment);
+      const key = vi.knownKey(segment);
       const w = words.get(key) ?? { count: 0, spellings: new Map() };
       w.count++;
       const spelling = segment.toLowerCase();
@@ -57,7 +64,7 @@ function count() {
 let { words, total } = count(); // first pass: no frequencies yet
 for (let round = 1, changed = 1; changed > 0 && round <= MAX_ROUNDS; round++) {
   const before = words;
-  engine.setViFreq(new Map([...before].map(([key, w]) => [key, w.count])), total);
+  setFreq(new Map([...before].map(([key, w]) => [key, w.count])), total);
   ({ words, total } = count());
   changed = [...words].filter(([key, w]) => before.get(key)?.count !== w.count).length;
   console.log(`round ${round}: ${words.size} distinct words, ${changed} counts changed`);
@@ -66,7 +73,7 @@ for (let round = 1, changed = 1; changed > 0 && round <= MAX_ROUNDS; round++) {
 const lines = [];
 for (const [, w] of [...words].sort((a, b) => b[1].count - a[1].count)) {
   const spelling = [...w.spellings].sort((a, b) => b[1] - a[1])[0][0];
-  if (engine.viWordView(spelling).entries.length > 0) lines.push(`${spelling}\t${w.count}`);
+  if (vi.wordView(spelling).entries.length > 0) lines.push(`${spelling}\t${w.count}`);
 }
 writeFileSync('assets/vi-freq.tsv', `#N=${total}\n${lines.join('\n')}`, 'utf8');
 console.log(`wrote assets/vi-freq.tsv: ${lines.length} words, N=${total}`);
