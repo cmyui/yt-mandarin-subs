@@ -121,7 +121,7 @@ executes, extracted DOM-free for this purpose) over the video's real caption
 track, and ends with coverage stats (words with no dictionary entry, ambiguous
 readings). Captions are fetched with yt-dlp via `uvx` (install
 [uv](https://docs.astral.sh/uv/); no permanent yt-dlp install needed) and cached
-in `dist/eval/`. A `.json3` file path can be passed instead of a video ID to
+in `.cache/eval/`. A `.json3` file path can be passed instead of a video ID to
 skip fetching.
 
 ## Install (Chrome)

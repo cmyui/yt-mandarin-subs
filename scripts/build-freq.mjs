@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const src = process.argv[2] ?? '/tmp/jieba.txt';
 
 const cedict = new Set();
-for (const line of readFileSync('dist/cedict.tsv', 'utf8').split('\n')) {
+for (const line of readFileSync('assets/cedict.tsv', 'utf8').split('\n')) {
   const t = line.indexOf('\t');
   if (t >= 0) cedict.add(line.slice(0, t));
 }
