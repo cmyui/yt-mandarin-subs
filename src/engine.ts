@@ -7,8 +7,10 @@ import { lookup, isLoaded, has, type DictEntry } from './dict';
 import { pinyinNumToDiacritic } from './pinyin';
 import { getOverride } from './overrides';
 import { freqLoaded, wordLogProb } from './freq';
+import { hskLevel } from './hsk';
+import { isNumeric } from './numbers';
 
-export const HAN_RE = /[㐀-鿿]/; // CJK ideographs
+const HAN_RE = /[㐀-鿿]/; // CJK ideographs
 
 const segmenter = new Intl.Segmenter('zh', { granularity: 'word' });
 
@@ -282,20 +284,112 @@ export function redupFallbackEntries(word: string): DictEntry[] | null {
   return base && base.length > 0 ? rankEntries(base) : null;
 }
 
-// Best flat gloss for a word, with the same priority the tooltip uses: curated
-// override → dictionary entry (reduplications keyed by their doubled form) →
-// reduplication base-character fallback. Empty string when nothing is known.
-// Used where a single display-ready line is needed (Anki export, word lists).
-export function bestGloss(word: string): string {
+// The dictionary key that carries a word token's meaning and HSK level. A run
+// of three or more of one character (对对对, 谢谢谢谢) is not itself a dictionary
+// word, so it is keyed by its doubled form (对对, 谢谢).
+function glossKeyOf(word: string): string {
   const chars = [...word];
-  const glossKey =
-    chars.length > 2 && isRepeatRun(word) && !lookup(word) ? chars[0] + chars[0] : word;
-  const ov = getOverride(glossKey);
+  return chars.length > 2 && isRepeatRun(word) && !lookup(word) ? chars[0] + chars[0] : word;
+}
+
+// The gloss shown for a reduplication whose meaning comes from its base
+// character (see redupFallbackEntries).
+function redupGloss(word: string, base: DictEntry[]): string {
+  return `reduplication of ${[...word][0]} · ${displayGloss(base[0].defs)}`;
+}
+
+export interface CharView {
+  char: string;
+  // The character's reading and gloss; null when it has no dictionary entry.
+  entry: { pinyin: string; gloss: string } | null;
+}
+
+// Everything the UI says about one word token. The hover tooltip, the Anki
+// card and the offline eval all render this one structure.
+export interface WordView {
+  level: number | null; // HSK level (1–7, where 7 is the combined 7–9 band)
+  // Each distinct reading with its senses, best first. Empty when the word has
+  // no dictionary entry, or the dictionary has not loaded yet.
+  readings: EntryView[];
+  // Per-character breakdown of a multi-character word (公交车 → 公 public / 交
+  // hand over / 车 vehicle); empty for a single character.
+  characters: CharView[];
+}
+
+// Priority: curated override → dictionary entries (a long reduplication keyed
+// by its doubled form) → reduplication base-character fallback.
+export function wordView(word: string): WordView {
+  const chars = [...word];
+  const key = glossKeyOf(word);
+  const override = getOverride(key);
+  const entries = lookup(key);
+  const ranked = entries && entries.length > 0 ? rankEntries(entries) : null;
+  const redupFb = redupFallbackEntries(word);
+
+  let readings: EntryView[] = [];
+  if (override) {
+    readings = [{ pinyin: override.pinyin, view: { main: override.gloss, groups: [] } }];
+  } else if (ranked) {
+    readings = entryViews(ranked);
+    // A run of three or more shows only its best reading, with the pinyin
+    // cycled to the token's length (哈哈哈 → hā hā hā).
+    const runPinyin = chars.length > 2 && isRepeatRun(word) ? repeatRunPinyin(word) : null;
+    if (runPinyin) readings = [{ ...readings[0], pinyin: runPinyin }];
+  } else if (redupFb) {
+    readings = [
+      {
+        pinyin: repeatRunPinyin(word) ?? '',
+        view: { main: redupGloss(word, redupFb), groups: [] },
+      },
+    ];
+  }
+
+  const characters: CharView[] = [];
+  if (chars.length > 1 && isLoaded()) {
+    // Use the word's own pinyin to pick each character's reading in context, so
+    // polyphonic characters resolve correctly (行 in 银行 → háng, not xíng).
+    // Chinese is ~one syllable per character, so we can align 1:1 when the
+    // counts match; otherwise fall back to the character's best entry.
+    const wordSylls = (ranked?.[0].pinyin ?? '').trim().split(/\s+/).filter(Boolean);
+    const aligned = wordSylls.length === chars.length;
+    const seen = new Set<string>();
+    chars.forEach((char, k) => {
+      if (seen.has(char)) return;
+      seen.add(char);
+      const charOverride = getOverride(char);
+      const charEntries = lookup(char);
+      if (charOverride) {
+        characters.push({ char, entry: { pinyin: charOverride.pinyin, gloss: charOverride.gloss } });
+      } else if (charEntries && charEntries.length > 0) {
+        const e = pickEntry(charEntries, aligned ? wordSylls[k] : undefined);
+        characters.push({
+          char,
+          entry: { pinyin: pinyinNumToDiacritic(e.pinyin), gloss: displayGloss(e.defs.slice(0, 2)) },
+        });
+      } else {
+        characters.push({ char, entry: null });
+      }
+    });
+  }
+
+  return {
+    level: hskLevel(key) ?? (redupFb ? hskLevel(chars[0]) : null),
+    readings,
+    characters,
+  };
+}
+
+// Best flat gloss for a word, with the same priority as wordView. Empty string
+// when nothing is known. Used where one display-ready line is needed (word
+// lists), so register tags stay inline rather than split into groups.
+export function bestGloss(word: string): string {
+  const key = glossKeyOf(word);
+  const ov = getOverride(key);
   if (ov) return ov.gloss;
-  const entries = lookup(glossKey);
+  const entries = lookup(key);
   if (entries && entries.length > 0) return displayGloss(rankEntries(entries)[0].defs);
   const fb = redupFallbackEntries(word);
-  if (fb) return `reduplication of ${chars[0]} · ${displayGloss(fb[0].defs)}`;
+  if (fb) return redupGloss(word, fb);
   return '';
 }
 
@@ -338,8 +432,8 @@ export function videoStats(
   for (const cue of cues) {
     let lineTokens = 0;
     let lineKnown = 0;
-    for (const { segment, isWordLike } of segmentLine(cue.text)) {
-      if (!isWordLike || !HAN_RE.test(segment)) continue;
+    for (const { segment, kind } of segmentLine(cue.text)) {
+      if (kind !== 'word') continue;
       const known = isKnownWord(segment);
       const surprisal = -wordLogProb(segment);
       tokens++;
@@ -450,7 +544,10 @@ const MAX_WORD = 6;
 
 export interface Token {
   segment: string;
-  isWordLike: boolean;
+  // 'word': a Chinese word — hoverable, and tracked as known/unknown.
+  // 'number': an Arabic numeral run — hoverable (computed reading), not tracked.
+  // 'text': anything else (punctuation, spaces, other scripts), shown as-is.
+  kind: 'word' | 'number' | 'text';
 }
 
 // Frequency-weighted (Viterbi) segmentation of a run of Chinese: find the split
@@ -527,7 +624,8 @@ export function segmentLine(text: string): Token[] {
   if (!isLoaded()) {
     return [...segmenter.segment(text)].map((s) => ({
       segment: s.segment,
-      isWordLike: s.isWordLike ?? false,
+      kind:
+        s.isWordLike && HAN_RE.test(s.segment) ? 'word' : isNumeric(s.segment) ? 'number' : 'text',
     }));
   }
   const tokens: Token[] = [];
@@ -540,7 +638,7 @@ export function segmentLine(text: string): Token[] {
       while (j < n && HAN_RE.test(text[j])) j++;
       const run = text.slice(i, j);
       const words = mergeRepeats(freqLoaded() ? viterbiHan(run) : greedyHan(run));
-      for (const w of words) tokens.push({ segment: w, isWordLike: true });
+      for (const w of words) tokens.push({ segment: w, kind: 'word' });
       i = j;
     } else if (/[0-9]/.test(ch)) {
       // A numeric token is a thousands-grouped number (1,000 / 12,345.6) or a
@@ -549,12 +647,12 @@ export function segmentLine(text: string): Token[] {
       // into separate numbers instead of merging into 123.
       const m = /^(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)/.exec(text.slice(i));
       const num = m ? m[0] : ch;
-      tokens.push({ segment: num, isWordLike: true });
+      tokens.push({ segment: num, kind: 'number' });
       i += num.length;
     } else {
       let j = i;
       while (j < n && !HAN_RE.test(text[j]) && !/[0-9]/.test(text[j])) j++;
-      tokens.push({ segment: text.slice(i, j), isWordLike: false });
+      tokens.push({ segment: text.slice(i, j), kind: 'text' });
       i = j;
     }
   }
