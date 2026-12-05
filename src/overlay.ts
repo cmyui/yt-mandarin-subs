@@ -188,23 +188,23 @@ function buildWordTooltip(word: string): void {
   if (!tooltipEl) return;
   // What to say about the word is decided in the engine (wordView); this only
   // lays it out.
-  const { level, readings, characters } = wordView(word);
+  const { hskLevel, entries, parts } = wordView(word);
 
   const head = document.createElement('div');
   head.className = 'mss-tt-word';
   const wordSpan = document.createElement('span');
   wordSpan.textContent = word;
   head.appendChild(wordSpan);
-  if (level !== null) {
+  if (hskLevel !== null) {
     const badge = document.createElement('span');
     badge.className = 'mss-tt-hsk';
-    badge.textContent = level === 7 ? 'HSK 7–9' : `HSK ${level}`;
+    badge.textContent = hskLevel === 7 ? 'HSK 7–9' : `HSK ${hskLevel}`;
     head.appendChild(badge);
   }
   tooltipEl.appendChild(head);
 
-  for (const { pinyin, view } of readings) {
-    tooltipEl.appendChild(ttDiv('mss-tt-pinyin', pinyin));
+  for (const { heading, view } of entries) {
+    tooltipEl.appendChild(ttDiv('mss-tt-pinyin', heading));
     // Main senses on one line; register-tagged senses (euphemistic,
     // colloquial, Taiwan...) each on their own labeled line below.
     if (view.main) tooltipEl.appendChild(ttDiv('mss-tt-def', view.main));
@@ -219,24 +219,24 @@ function buildWordTooltip(word: string): void {
       tooltipEl.appendChild(row);
     }
   }
-  if (readings.length === 0) {
+  if (entries.length === 0) {
     tooltipEl.appendChild(
       ttDiv('mss-tt-muted', isLoaded() ? 'no dictionary entry' : 'loading dictionary…'),
     );
   }
 
-  if (characters.length > 0) {
+  if (parts.length > 0) {
     tooltipEl.appendChild(ttDiv('mss-tt-label', 'characters'));
-    for (const { char, entry } of characters) {
+    for (const { text, entry } of parts) {
       const row = document.createElement('div');
       row.className = 'mss-tt-char';
       if (entry) {
         const b = document.createElement('b');
-        b.textContent = `${char} ${entry.pinyin}`;
+        b.textContent = `${text} ${entry.heading}`;
         row.appendChild(b);
         row.appendChild(document.createTextNode(` · ${entry.gloss}`));
       } else {
-        row.textContent = `${char} · (no entry)`;
+        row.textContent = `${text} · (no entry)`;
       }
       tooltipEl.appendChild(row);
     }

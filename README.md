@@ -96,6 +96,27 @@ Until the frequency table loads, segmentation falls back to greedy longest-match
 (and to `Intl.Segmenter` before the dictionary itself loads); the line
 re-renders as each resource arrives.
 
+## Vietnamese
+
+Vietnamese is a second study language. Its engine (`src/vi.ts`) runs in the
+offline evaluation below; the extension itself does not use it yet.
+
+Written Vietnamese puts a space between every syllable, not every word: a word
+is one or more syllables (`sinh viên`, "student", is one word). The engine
+splits a line into syllables and groups neighbouring syllables into dictionary
+words, choosing the split with the fewest words. Lookups ignore case and which
+vowel carries the tone mark (`hoà` and `hòa` are the same word). A capitalized
+syllable after the first only joins a word the dictionary also capitalizes, so
+`anh Hùng` stays "brother" plus the name Hùng rather than `anh hùng`, "hero".
+
+`assets/vi-dict.tsv` (`headword<TAB>part of speech<TAB>sense<TAB>sense…`) is
+built from the Vietnamese entries of English Wiktionary, as extracted by
+[kaikki.org](https://kaikki.org/dictionary/Vietnamese/) (CC BY-SA 4.0).
+Regenerate: `curl -sL <kaikki Vietnamese .jsonl> -o /tmp/vi.jsonl && node scripts/build-vi-dict.mjs /tmp/vi.jsonl`.
+
+Both engines describe a word in the same shape (`src/lang.ts`), which is what
+the tooltip, the Anki card and the eval render.
+
 ## Build
 
 ```sh
@@ -114,6 +135,8 @@ each word's pinyin, HSK level, and gloss — without loading Chrome:
 npm run eval -- 498rv1BcvHM            # line-by-line breakdown
 npm run eval -- 498rv1BcvHM --words    # unique-word table (count/pinyin/HSK/gloss)
 npm run eval -- 498rv1BcvHM --en       # include YouTube's en translation per line
+npm run eval -- Dd_Bkbp2k3Q --vi       # a Vietnamese track, through the Vietnamese engine
+npm run eval -- Dd_Bkbp2k3Q --vi --auto  # its auto-generated track, when a manual one exists too
 ```
 
 This runs the *actual* engine (`src/engine.ts` — the same code the overlay
@@ -194,6 +217,10 @@ The bundled data files carry their own upstream licenses:
 - **CC-CEDICT** (`assets/cedict.tsv`) — [CC-BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/),
   © MDBG. Redistributed here in a compacted TSV form.
 - **jieba** `dict.txt` word frequencies (`assets/freq.tsv`) — MIT, © Sun Junyi.
+- **Wiktionary** Vietnamese entries (`assets/vi-dict.tsv`) —
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), © Wiktionary
+  contributors, via the [kaikki.org](https://kaikki.org) extract. Redistributed
+  here in a compacted TSV form.
 - **complete-hsk-vocabulary** (`assets/hsk.tsv`) — see the
   [upstream repo](https://github.com/drkameleon/complete-hsk-vocabulary) for its
   license.

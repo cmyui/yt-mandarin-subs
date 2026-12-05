@@ -11,6 +11,7 @@ import { loadFreq } from '../src/freq.ts';
 import { cardinalReading } from '../src/numbers.ts';
 import { parseJson3 } from '../src/json3.ts';
 import * as eng from '../src/engine.ts';
+import { loadViDict, viSegmentLine, viWordView } from '../src/vi.ts';
 
 // The data loaders fetch() their TSVs (in the extension: web-accessible
 // resources). Under Node, serve local files through the same interface.
@@ -18,30 +19,40 @@ globalThis.fetch = async (p) => new Response(await readFile(String(p)));
 
 const args = process.argv.slice(2);
 const wordsMode = args.includes('--words');
+const viMode = args.includes('--vi');
 const files = args.filter((a) => !a.startsWith('--'));
-const [zhFile, enFile] = files;
-if (!zhFile) {
-  console.error('usage: eval-entry.mjs <zh.json3> [en.json3] [--words]');
+const [trackFile, enFile] = files;
+if (!trackFile) {
+  console.error('usage: eval-entry.mjs <track.json3> [en.json3] [--words] [--vi]');
   process.exit(2);
 }
 
-await Promise.all([
-  loadDict('assets/cedict.tsv'),
-  loadHsk('assets/hsk.tsv'),
-  loadFreq('assets/freq.tsv'),
-]);
+if (viMode) {
+  await loadViDict('assets/vi-dict.tsv');
+} else {
+  await Promise.all([
+    loadDict('assets/cedict.tsv'),
+    loadHsk('assets/hsk.tsv'),
+    loadFreq('assets/freq.tsv'),
+  ]);
+}
+// The study language's engine: how a line is split and what a word says.
+const lang = viMode
+  ? { segmentLine: viSegmentLine, wordView: viWordView }
+  : { segmentLine: eng.segmentLine, wordView: eng.wordView };
 
-const cues = parseJson3(await readFile(zhFile, 'utf8'));
+const cues = parseJson3(await readFile(trackFile, 'utf8'));
 const enCues = enFile ? parseJson3(await readFile(enFile, 'utf8')) : [];
 
 // One row per word from the same structure the tooltip renders (wordView):
-// the best reading's pinyin and senses, and how many readings are shown.
+// the best entry's heading (Mandarin: pinyin; Vietnamese: part of speech) and
+// senses, and how many entries are shown.
 function describe(word) {
-  const { level, readings } = eng.wordView(word);
-  if (readings.length === 0) return { pinyin: '', hsk: level, gloss: '(no entry)', entries: 0 };
-  const { pinyin, view } = readings[0];
+  const { hskLevel, entries } = lang.wordView(word);
+  if (entries.length === 0) return { pinyin: '', hsk: hskLevel, gloss: '(no entry)', entries: 0 };
+  const { heading, view } = entries[0];
   const gloss = view.main + view.groups.map((g) => ` ⟨${g.label}: ${g.text}⟩`).join('');
-  return { pinyin, hsk: level, gloss, entries: readings.length };
+  return { pinyin: heading, hsk: hskLevel, gloss, entries: entries.length };
 }
 
 function fmtTime(ms) {
@@ -53,7 +64,7 @@ const stats = { cues: cues.length, tokens: 0, noEntry: new Map(), multiEntry: ne
 const wordTable = new Map(); // word -> {count, ...describe}
 
 for (const cue of cues) {
-  const tokens = eng.segmentLine(cue.text);
+  const tokens = lang.segmentLine(cue.text);
   const parts = [];
   for (const { segment, kind } of tokens) {
     if (kind === 'word') {
@@ -92,7 +103,7 @@ if (wordsMode) {
 
 console.log(`--- stats ---`);
 console.log(`cues: ${stats.cues}, word tokens: ${stats.tokens}, unique words: ${wordTable.size}`);
-{
+if (!viMode) {
   // Difficulty metrics with an empty known set — the same numbers the popup
   // computes against the user's words, useful for regression diffs.
   const vs = eng.videoStats(cues, () => false, 12);
@@ -105,4 +116,4 @@ console.log(`cues: ${stats.cues}, word tokens: ${stats.tokens}, unique words: ${
 const pct = (n) => ((100 * n) / Math.max(1, wordTable.size)).toFixed(1);
 console.log(`no dictionary entry: ${stats.noEntry.size} unique (${pct(stats.noEntry.size)}%)` +
   (stats.noEntry.size ? ` — ${[...stats.noEntry.keys()].join(' ')}` : ''));
-console.log(`multiple readings (ambiguous): ${stats.multiEntry.size} unique (${pct(stats.multiEntry.size)}%)`);
+console.log(`multiple ${viMode ? 'entries' : 'readings (ambiguous)'}: ${stats.multiEntry.size} unique (${pct(stats.multiEntry.size)}%)`);

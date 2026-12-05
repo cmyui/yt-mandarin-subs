@@ -32,31 +32,31 @@ interface Fields {
 }
 
 function fieldsFor(word: string): Fields {
-  const { level, readings, characters } = wordView(word);
+  const { hskLevel, entries, parts } = wordView(word);
 
   // Meaning: every distinct reading's senses, register lines italicized.
-  const meaningBlocks = readings.map(({ pinyin, view }) => {
+  const meaningBlocks = entries.map(({ heading, view }) => {
     const lines: string[] = [];
-    if (readings.length > 1) lines.push(`<b>${esc(pinyin)}</b>`);
+    if (entries.length > 1) lines.push(`<b>${esc(heading)}</b>`);
     if (view.main) lines.push(esc(view.main));
     for (const g of view.groups) lines.push(`<i>${esc(g.label)}</i> · ${esc(g.text)}`);
     return lines.join('<br>');
   });
 
   // Per-character breakdown; styling comes from the note template.
-  const charRows = characters.flatMap(({ char, entry }) =>
-    entry ? [`${esc(char)} ${esc(entry.pinyin)} · ${esc(entry.gloss)}`] : [],
+  const charRows = parts.flatMap(({ text, entry }) =>
+    entry ? [`${esc(text)} ${esc(entry.heading)} · ${esc(entry.gloss)}`] : [],
   );
 
   const tags = ['yt-mandarin-subs'];
-  if (level !== null) tags.push(`hsk${level === 7 ? '7-9' : level}`);
+  if (hskLevel !== null) tags.push(`hsk${hskLevel === 7 ? '7-9' : hskLevel}`);
 
   return {
     // Reading: the primary display pinyin (reduplications sized to the token).
-    reading: esc(readings[0]?.pinyin ?? ''),
+    reading: esc(entries[0]?.heading ?? ''),
     meaning: meaningBlocks.join('<br><br>'),
     characters: charRows.join('<br>'),
-    hsk: level !== null ? `HSK ${level === 7 ? '7–9' : level}` : '',
+    hsk: hskLevel !== null ? `HSK ${hskLevel === 7 ? '7–9' : hskLevel}` : '',
     tags: tags.join(' '),
   };
 }
