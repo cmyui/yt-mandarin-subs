@@ -104,15 +104,25 @@ offline evaluation below; the extension itself does not use it yet.
 Written Vietnamese puts a space between every syllable, not every word: a word
 is one or more syllables (`sinh viên`, "student", is one word). The engine
 splits a line into syllables and groups neighbouring syllables into dictionary
-words, choosing the split with the fewest words. Lookups ignore case and which
-vowel carries the tone mark (`hoà` and `hòa` are the same word). A capitalized
-syllable after the first only joins a word the dictionary also capitalizes, so
-`anh Hùng` stays "brother" plus the name Hùng rather than `anh hùng`, "hero".
+words, choosing the split with the fewest words. Where two dictionary words
+overlap the splits tie (`tập thể dục` is `tập thể`, "collective", + `dục`, or
+`tập` + `thể dục`, "exercise"), and the one with the more frequent words wins.
+Lookups ignore case and which vowel carries the tone mark (`hoà` and `hòa` are
+the same word). A capitalized syllable after the first only joins a word the
+dictionary also capitalizes, so `anh Hùng` stays "brother" plus the name Hùng
+rather than `anh hùng`, "hero".
 
 `assets/vi-dict.tsv` (`headword<TAB>part of speech<TAB>sense<TAB>sense…`) is
 built from the Vietnamese entries of English Wiktionary, as extracted by
 [kaikki.org](https://kaikki.org/dictionary/Vietnamese/) (CC BY-SA 4.0).
 Regenerate: `curl -sL <kaikki Vietnamese .jsonl> -o /tmp/vi.jsonl && node scripts/build-vi-dict.mjs /tmp/vi.jsonl`.
+
+`assets/vi-freq.tsv` (`word<TAB>count`, with the corpus total in a `#N=` header)
+holds the word frequencies, counted over the Vietnamese sentences of
+[Tatoeba](https://tatoeba.org) (CC BY 2.0 FR), a conversational corpus. Tatoeba
+is not segmented into words, so the counts come from the engine's own
+segmentation, repeated until they settle. Regenerate (after the dictionary):
+`curl -sL <tatoeba vie_sentences.tsv.bz2> | bunzip2 > /tmp/vie.tsv && node scripts/build-vi-freq.mjs /tmp/vie.tsv`.
 
 Both engines describe a word in the same shape (`src/lang.ts`), which is what
 the tooltip, the Anki card and the eval render.
@@ -221,6 +231,9 @@ The bundled data files carry their own upstream licenses:
   [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), © Wiktionary
   contributors, via the [kaikki.org](https://kaikki.org) extract. Redistributed
   here in a compacted TSV form.
+- **Tatoeba** Vietnamese sentences (word counts in `assets/vi-freq.tsv`) —
+  [CC BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/), © Tatoeba
+  contributors.
 - **complete-hsk-vocabulary** (`assets/hsk.tsv`) — see the
   [upstream repo](https://github.com/drkameleon/complete-hsk-vocabulary) for its
   license.
