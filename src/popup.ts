@@ -97,7 +97,7 @@ async function exportAnki(): Promise<void> {
   }
   setStatus('Preparing export…');
   try {
-    await Promise.all(LANGUAGES.zh.load(chrome.runtime.getURL));
+    await Promise.all(LANGUAGES.zh.load((name) => chrome.runtime.getURL(name)));
     // One complete .apkg: note type (with spoken-word TTS template), deck, and
     // all cards. Importing it again later updates existing cards in place.
     const pkg = await buildAnkiPackage(words);
