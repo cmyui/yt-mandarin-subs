@@ -4,7 +4,8 @@
 import { initKnown, knownCount, seedHSK, clearKnown, getKnownWords } from './known';
 import { initModes, getModes, setMode, type Modes } from './modes';
 import { loadDict } from './dict';
-import { bestGloss, wordPinyin } from './engine';
+import { loadHsk } from './hsk';
+import { buildAnkiPackage, ANKI_DECK } from './anki';
 
 const countEl = document.getElementById('count')!;
 const statusEl = document.getElementById('status')!;
@@ -93,18 +94,23 @@ async function exportAnki(): Promise<void> {
   }
   setStatus('Preparing export…');
   try {
-    await loadDict(chrome.runtime.getURL('cedict.tsv'));
-    // Same display-ready pinyin/gloss the tooltip shows (ranked reading,
-    // cleaned senses, overrides, reduplication fallback) — not raw CC-CEDICT.
-    const rows = words.map((w) => `${w}\t${wordPinyin(w)}\t${bestGloss(w)}`);
-    const blob = new Blob([rows.join('\n')], { type: 'text/tab-separated-values' });
+    await Promise.all([
+      loadDict(chrome.runtime.getURL('cedict.tsv')),
+      loadHsk(chrome.runtime.getURL('hsk.tsv')),
+    ]);
+    // One complete .apkg: note type (with spoken-word TTS template), deck, and
+    // all cards. Importing it again later updates existing cards in place.
+    const pkg = await buildAnkiPackage(words);
+    const blob = new Blob([pkg as BlobPart], { type: 'application/octet-stream' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'mandarin-known-words.tsv';
+    a.download = 'yt-mandarin-subs.apkg';
     a.click();
     URL.revokeObjectURL(url);
-    setStatus(`Exported ${words.length.toLocaleString()} words (word / pinyin / definition).`);
+    setStatus(
+      `Exported ${words.length.toLocaleString()} cards — import in Anki; re-imports update the "${ANKI_DECK}" deck.`,
+    );
   } catch (err) {
     setStatus(`Export failed: ${(err as Error).message}`);
   }

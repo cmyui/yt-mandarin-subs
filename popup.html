@@ -30,6 +30,8 @@
       .danger:hover { background: #5c2d2d; }
       hr { border: none; border-top: 1px solid #333; margin: 4px 0 16px; }
       .status { min-height: 16px; color: #8fd0ff; font-size: 12px; }
+      .anki-hint { margin-top: 7px; color: #888; font-size: 11px; line-height: 1.45; }
+      .anki-hint a { color: #8fd0ff; }
       /* "This video" difficulty preview */
       #video[hidden] { display: none; }
       .vstat { color: #ccc; font-size: 12px; margin: 3px 0; }
@@ -88,7 +90,11 @@
     </div>
 
     <div class="section">
-      <button id="export-anki" class="full">Export known words (Anki TSV)</button>
+      <button id="export-anki" class="full">Export known words (Anki deck)</button>
+      <div class="anki-hint">
+        A complete .apkg: own deck, card layout, and spoken audio (device TTS).
+        Re-importing a newer export updates your cards in place.
+      </div>
     </div>
 
     <div class="section">

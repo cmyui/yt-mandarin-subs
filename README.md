@@ -20,7 +20,16 @@ glossed with pinyin/definitions, and adapted to your vocabulary level.
   HSK level so you don't mark thousands of words by hand.
 - **Display modes** (toggled from the popup): pinyin above each word, an English
   dual-sub line, and a "listening" mode that blurs words you already know
-  (hover to reveal). Plus **Anki TSV export** of your known words.
+  (hover to reveal). Plus **Anki export** of your known words as one complete
+  `.apkg` (generated in the popup via SQLite-as-WASM): its own "YT Mandarin
+  Subs" deck, a structured note type (Word / Reading / Meaning / Characters /
+  HSK), and **spoken audio** via Anki's built-in `{{tts}}` — every card speaks
+  its word with the device's Mandarin voice, offline, no audio files. Cards
+  carry every reading with senses and register notes, a per-character
+  breakdown, and the HSK level (shown on the card and as a tag,
+  `hsk1`…`hsk7-9`). Note guids are stable per word, so re-importing a newer
+  export updates existing cards in place (Anki imports never delete — words
+  removed from the known list stay until deleted in Anki).
 - **Video difficulty preview** in the popup, designed around *comprehension*
   rather than raw coverage (function words like 是/的 inflate word-counts
   without carrying meaning): % of words known **and** % of *meaning* known
