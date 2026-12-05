@@ -4,27 +4,12 @@
 // selection logic lives in src/engine.ts (pure, also used by the offline eval
 // harness); this file owns the DOM.
 
-import { lookup, isLoaded } from './dict';
+import { isLoaded } from './dict';
 import { freqLoaded } from './freq';
-import { pinyinNumToDiacritic } from './pinyin';
 import { isKnown, toggleKnown } from './known';
-import { hskLevel } from './hsk';
 import { cardinalReading, digitReading, isNumeric } from './numbers';
-import { getOverride } from './overrides';
 import { getModes } from './modes';
-import {
-  HAN_RE,
-  pickEntry,
-  displayGloss,
-  entryViews,
-  repeatRunPinyin,
-  redupFallbackEntries,
-  wordPinyin,
-  isRepeatRun,
-  segmentLine,
-  videoStats,
-  type VideoStats,
-} from './engine';
+import { wordView, wordPinyin, segmentLine, videoStats, type VideoStats } from './engine';
 
 export interface RenderCue {
   startMs: number;
@@ -201,109 +186,57 @@ function ttDiv(cls: string, text: string): HTMLDivElement {
 
 function buildWordTooltip(word: string): void {
   if (!tooltipEl) return;
-  const chars = [...word];
-  // A merged reduplication (哈哈哈, 谢谢谢谢) isn't itself a dictionary word; look
-  // up the doubled form for its meaning/HSK level so it matches the 2-character
-  // case (谢谢谢谢 → 谢谢 "thank you"), instead of falling back to a lone 谢.
-  const glossKey =
-    chars.length > 2 && isRepeatRun(word) && !lookup(word) ? chars[0] + chars[0] : word;
-
-  // A reduplication whose doubled form has no entry falls back to the base
-  // character for its meaning and HSK level (做做 → 做 "to do", HSK 1).
-  const redupFb = redupFallbackEntries(word);
+  // What to say about the word is decided in the engine (wordView); this only
+  // lays it out.
+  const { level, readings, characters } = wordView(word);
 
   const head = document.createElement('div');
   head.className = 'mss-tt-word';
   const wordSpan = document.createElement('span');
   wordSpan.textContent = word;
   head.appendChild(wordSpan);
-  const lvl = hskLevel(glossKey) ?? (redupFb ? hskLevel(chars[0]) : null);
-  if (lvl !== null) {
+  if (level !== null) {
     const badge = document.createElement('span');
     badge.className = 'mss-tt-hsk';
-    badge.textContent = lvl === 7 ? 'HSK 7–9' : `HSK ${lvl}`;
+    badge.textContent = level === 7 ? 'HSK 7–9' : `HSK ${level}`;
     head.appendChild(badge);
   }
   tooltipEl.appendChild(head);
 
-  const entries = lookup(glossKey);
-  const wordOverride = getOverride(glossKey);
-  if (wordOverride) {
-    // Curated primary reading/gloss for a high-frequency word.
-    tooltipEl.appendChild(ttDiv('mss-tt-pinyin', wordOverride.pinyin));
-    tooltipEl.appendChild(ttDiv('mss-tt-def', wordOverride.gloss));
-  } else if (isRepeatRun(word) && chars.length >= 2) {
-    // Reduplication: pinyin sized to the token (哈哈哈 → hā hā hā), meaning from
-    // the doubled form (哈哈 → "laughing out loud").
-    const rr = repeatRunPinyin(word);
-    if (rr) tooltipEl.appendChild(ttDiv('mss-tt-pinyin', rr));
-    const e = entries?.[0];
-    if (e) tooltipEl.appendChild(ttDiv('mss-tt-def', displayGloss(e.defs)));
-    else if (redupFb) {
-      tooltipEl.appendChild(
-        ttDiv('mss-tt-def', `reduplication of ${chars[0]} · ${displayGloss(redupFb[0].defs)}`),
-      );
-    } else if (!rr) {
-      tooltipEl.appendChild(ttDiv('mss-tt-muted', isLoaded() ? 'no dictionary entry' : 'loading dictionary…'));
+  for (const { pinyin, view } of readings) {
+    tooltipEl.appendChild(ttDiv('mss-tt-pinyin', pinyin));
+    // Main senses on one line; register-tagged senses (euphemistic,
+    // colloquial, Taiwan...) each on their own labeled line below.
+    if (view.main) tooltipEl.appendChild(ttDiv('mss-tt-def', view.main));
+    for (const g of view.groups) {
+      const row = document.createElement('div');
+      row.className = 'mss-tt-def';
+      const tag = document.createElement('span');
+      tag.className = 'mss-tt-regtag';
+      tag.textContent = g.label;
+      row.appendChild(tag);
+      row.appendChild(document.createTextNode(` · ${g.text}`));
+      tooltipEl.appendChild(row);
     }
-  } else if (entries && entries.length > 0) {
-    // entryViews ranks, resolves, and dedupes: CC-CEDICT's traditional-variant
-    // sibling rows (這裡/這裏 → 这里) would otherwise render identical entries.
-    for (const { pinyin, view } of entryViews(entries)) {
-      tooltipEl.appendChild(ttDiv('mss-tt-pinyin', pinyin));
-      // Main senses on one line; register-tagged senses (euphemistic,
-      // colloquial, Taiwan...) each on their own labeled line below.
-      if (view.main) tooltipEl.appendChild(ttDiv('mss-tt-def', view.main));
-      for (const g of view.groups) {
-        const row = document.createElement('div');
-        row.className = 'mss-tt-def';
-        const tag = document.createElement('span');
-        tag.className = 'mss-tt-regtag';
-        tag.textContent = g.label;
-        row.appendChild(tag);
-        row.appendChild(document.createTextNode(` · ${g.text}`));
-        tooltipEl.appendChild(row);
-      }
-    }
-  } else if (!isLoaded()) {
-    tooltipEl.appendChild(ttDiv('mss-tt-muted', 'loading dictionary…'));
-  } else if (chars.length === 1) {
-    tooltipEl.appendChild(ttDiv('mss-tt-muted', 'no dictionary entry'));
+  }
+  if (readings.length === 0) {
+    tooltipEl.appendChild(
+      ttDiv('mss-tt-muted', isLoaded() ? 'no dictionary entry' : 'loading dictionary…'),
+    );
   }
 
-  // Per-character breakdown for multi-character words — the compositional view
-  // (公交车 → 公 public / 交 hand over / 车 vehicle), shown alongside the word
-  // meaning above.
-  if (isLoaded() && chars.length > 1) {
+  if (characters.length > 0) {
     tooltipEl.appendChild(ttDiv('mss-tt-label', 'characters'));
-    // Use the word's own pinyin to pick each character's reading in context, so
-    // polyphonic characters resolve correctly (行 in 银行 → háng, not xíng).
-    // Chinese is ~one syllable per character, so we can align 1:1 when the
-    // counts match; otherwise fall back to the character's first entry.
-    const wordSylls = (entries?.[0]?.pinyin ?? '').trim().split(/\s+/).filter(Boolean);
-    const aligned = wordSylls.length === chars.length;
-    const seen = new Set<string>();
-    for (let k = 0; k < chars.length; k++) {
-      const ch = chars[k];
-      if (seen.has(ch)) continue;
-      seen.add(ch);
-      const ce = lookup(ch);
-      const ovr = getOverride(ch);
+    for (const { char, entry } of characters) {
       const row = document.createElement('div');
       row.className = 'mss-tt-char';
-      if (ovr) {
+      if (entry) {
         const b = document.createElement('b');
-        b.textContent = `${ch} ${ovr.pinyin}`;
+        b.textContent = `${char} ${entry.pinyin}`;
         row.appendChild(b);
-        row.appendChild(document.createTextNode(` · ${ovr.gloss}`));
-      } else if (ce && ce.length > 0) {
-        const entry = pickEntry(ce, aligned ? wordSylls[k] : undefined);
-        const b = document.createElement('b');
-        b.textContent = `${ch} ${pinyinNumToDiacritic(entry.pinyin)}`;
-        row.appendChild(b);
-        row.appendChild(document.createTextNode(` · ${displayGloss(entry.defs.slice(0, 2))}`));
+        row.appendChild(document.createTextNode(` · ${entry.gloss}`));
       } else {
-        row.textContent = `${ch} · (no entry)`;
+        row.textContent = `${char} · (no entry)`;
       }
       tooltipEl.appendChild(row);
     }
@@ -360,8 +293,8 @@ function showTooltip(word: string, span: HTMLElement): void {
 function renderLine(container: HTMLElement, text: string): void {
   container.textContent = '';
   const modes = getModes();
-  for (const { segment, isWordLike } of segmentLine(text)) {
-    if (isWordLike && HAN_RE.test(segment)) {
+  for (const { segment, kind } of segmentLine(text)) {
+    if (kind === 'word') {
       const span = document.createElement('span');
       const known = isKnown(segment);
       let cls = known ? 'mss-word' : 'mss-word mss-new';
@@ -384,7 +317,7 @@ function renderLine(container: HTMLElement, text: string): void {
         rerenderCurrent(); // reflect the new known/unknown state immediately
       });
       container.appendChild(span);
-    } else if (isNumeric(segment)) {
+    } else if (kind === 'number') {
       // Numbers get a hover reading but aren't part of known-word tracking.
       const span = document.createElement('span');
       span.className = 'mss-word mss-num';

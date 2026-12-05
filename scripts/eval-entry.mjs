@@ -5,11 +5,10 @@
 //
 // Usage (via the orchestrator): node scripts/eval.mjs <videoId|json3> [--words] [--en]
 import { readFile } from 'node:fs/promises';
-import { loadDict, lookup } from '../src/dict.ts';
-import { loadHsk, hskLevel } from '../src/hsk.ts';
+import { loadDict } from '../src/dict.ts';
+import { loadHsk } from '../src/hsk.ts';
 import { loadFreq } from '../src/freq.ts';
-import { getOverride } from '../src/overrides.ts';
-import { cardinalReading, isNumeric } from '../src/numbers.ts';
+import { cardinalReading } from '../src/numbers.ts';
 import { parseJson3 } from '../src/json3.ts';
 import * as eng from '../src/engine.ts';
 
@@ -35,35 +34,14 @@ await Promise.all([
 const cues = parseJson3(await readFile(zhFile, 'utf8'));
 const enCues = enFile ? parseJson3(await readFile(enFile, 'utf8')) : [];
 
-// Mirror buildWordTooltip's priority: curated override → reduplication
-// (doubled-form gloss) → top-ranked dictionary entry → per-char fallback.
+// One row per word from the same structure the tooltip renders (wordView):
+// the best reading's pinyin and senses, and how many readings are shown.
 function describe(word) {
-  const chars = [...word];
-  const glossKey =
-    chars.length > 2 && eng.isRepeatRun(word) && !lookup(word) ? chars[0] + chars[0] : word;
-  const hsk = hskLevel(glossKey);
-  const ov = getOverride(glossKey);
-  if (ov) return { pinyin: ov.pinyin, hsk, gloss: ov.gloss, entries: 1 };
-  const entries = lookup(glossKey);
-  const pinyin = eng.wordPinyin(word);
-  if (entries && entries.length > 0) {
-    // Same structure the tooltip renders: ranked/resolved/deduped entries,
-    // each with main senses + register groups. entries counts what's shown.
-    const views = eng.entryViews(entries);
-    const view = views[0].view;
-    const gloss = view.main + view.groups.map((g) => ` ⟨${g.label}: ${g.text}⟩`).join('');
-    return { pinyin, hsk, gloss, entries: views.length };
-  }
-  const redupFb = eng.redupFallbackEntries(word);
-  if (redupFb) {
-    return {
-      pinyin,
-      hsk: hsk ?? hskLevel(chars[0]),
-      gloss: `reduplication of ${chars[0]} · ${eng.displayGloss(redupFb[0].defs)}`,
-      entries: 1,
-    };
-  }
-  return { pinyin, hsk, gloss: '(no entry)', entries: 0 };
+  const { level, readings } = eng.wordView(word);
+  if (readings.length === 0) return { pinyin: '', hsk: level, gloss: '(no entry)', entries: 0 };
+  const { pinyin, view } = readings[0];
+  const gloss = view.main + view.groups.map((g) => ` ⟨${g.label}: ${g.text}⟩`).join('');
+  return { pinyin, hsk: level, gloss, entries: readings.length };
 }
 
 function fmtTime(ms) {
@@ -77,8 +55,8 @@ const wordTable = new Map(); // word -> {count, ...describe}
 for (const cue of cues) {
   const tokens = eng.segmentLine(cue.text);
   const parts = [];
-  for (const { segment, isWordLike } of tokens) {
-    if (isWordLike && eng.HAN_RE.test(segment)) {
+  for (const { segment, kind } of tokens) {
+    if (kind === 'word') {
       stats.tokens++;
       const d = describe(segment);
       const row = wordTable.get(segment) ?? { count: 0, ...d };
@@ -88,7 +66,7 @@ for (const cue of cues) {
       if (d.entries > 1) stats.multiEntry.set(segment, (stats.multiEntry.get(segment) ?? 0) + 1);
       const hsk = d.hsk !== null ? ` H${d.hsk}` : '';
       parts.push(`    ${segment}  ${d.pinyin}${hsk}  ${d.gloss}`);
-    } else if (isNumeric(segment)) {
+    } else if (kind === 'number') {
       const card = cardinalReading(segment);
       parts.push(`    ${segment}  ${card ? `${card.hanzi} (${card.pinyin})` : '(number)'}`);
     }
