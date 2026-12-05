@@ -12,7 +12,12 @@
 // yet, so its lazy timedtext request fires and we can capture the pot; this
 // doesn't change the selected track or the CC button. Net: YouTube's CC button
 // stays the user's — CC on ⇒ our overlay, CC off ⇒ nothing.
+//
+// The track we fetch is in a study language (Mandarin or Vietnamese). When a
+// video has both, we follow the language of the track the user has selected in
+// the CC menu.
 import { parseJson3, type Cue } from './json3';
+import type { LangCode } from './lang';
 
 const CUES_MSG = 'YT_MANDARIN_SUBS/CUES';
 const ENGLISH_MSG = 'YT_MANDARIN_SUBS/ENGLISH';
@@ -75,13 +80,24 @@ function trackLabel(t: CaptionTrack): string {
   return `${name} [${t.languageCode}${t.kind === 'asr' ? ', auto' : ''}]`;
 }
 
-function pickChineseTrack(tracks: CaptionTrack[]): CaptionTrack | null {
-  const zh = tracks.filter((t) => t.languageCode.toLowerCase().startsWith('zh'));
-  if (zh.length === 0) return null;
+// The study language a caption track is in, from its language code (zh,
+// zh-Hans, zh-TW...; vi, vi-VN), or null for any other language.
+function studyLanguage(languageCode: string | undefined): LangCode | null {
+  const code = (languageCode ?? '').toLowerCase();
+  if (code.startsWith('zh')) return 'zh';
+  if (code === 'vi' || code.startsWith('vi-')) return 'vi';
+  return null;
+}
+
+// The best track of a study language: a manual one over an auto-generated one,
+// and Simplified Chinese among manual Chinese tracks.
+function pickTrack(tracks: CaptionTrack[], lang: LangCode): CaptionTrack | null {
+  const own = tracks.filter((t) => studyLanguage(t.languageCode) === lang);
   return (
-    zh.find((t) => t.kind !== 'asr' && t.languageCode.toLowerCase() === 'zh-hans') ??
-    zh.find((t) => t.kind !== 'asr') ??
-    zh[0]
+    own.find((t) => t.kind !== 'asr' && t.languageCode.toLowerCase() === 'zh-hans') ??
+    own.find((t) => t.kind !== 'asr') ??
+    own[0] ??
+    null
   );
 }
 
@@ -153,10 +169,12 @@ XMLHttpRequest.prototype.open = function (method: string, url: string | URL, ...
 };
 
 // --- State
-let chosen: CaptionTrack | null = null;
+let tracks: CaptionTrack[] = []; // the video's caption tracks
+let study: LangCode | null = null; // the study language we are showing
+let chosen: CaptionTrack | null = null; // its track
 let announced = false;
-let zhFetched = false;
-let zhInFlight = false;
+let cuesFetched = false;
+let cuesInFlight = false;
 let gotEn = false;
 let enInFlight = false;
 let wantEnglish = false;
@@ -168,28 +186,31 @@ const MAX_NUDGES = 5;
 
 // The in-flight guards are load-bearing: fetchViaPot calls fetch() on a
 // timedtext URL, which trips our own fetch/XHR hooks below → maybeFetch() →
-// fetchZh() again. Setting the guard synchronously (before the await) makes the
-// re-entrant call bail instead of fanning out into an unbounded refetch storm.
-async function fetchZh(): Promise<void> {
-  if (zhFetched || zhInFlight || !chosen || !potUrl) return;
-  zhInFlight = true;
+// fetchCues() again. Setting the guard synchronously (before the await) makes
+// the re-entrant call bail instead of fanning out into an unbounded refetch
+// storm. A result for a track we have since moved off is dropped.
+async function fetchCues(): Promise<void> {
+  if (cuesFetched || cuesInFlight || !chosen || !potUrl) return;
+  cuesInFlight = true;
+  const track = chosen;
   try {
-    const cues = await fetchViaPot(chosen, null);
-    if (!cues) return;
-    zhFetched = true;
+    const cues = await fetchViaPot(track, null);
+    if (!cues || track !== chosen) return;
+    cuesFetched = true;
     log(`fetched ${cues.length} cues — overlay ready.`);
-    post({ type: CUES_MSG, videoId: currentVideoId(), cues });
+    post({ type: CUES_MSG, videoId: currentVideoId(), lang: study, cues });
   } finally {
-    zhInFlight = false;
+    cuesInFlight = false;
   }
 }
 
 async function fetchEnglish(): Promise<void> {
   if (gotEn || enInFlight || !wantEnglish || !chosen || !potUrl) return;
   enInFlight = true;
+  const track = chosen;
   try {
-    const cues = await fetchViaPot(chosen, 'en');
-    if (!cues) return;
+    const cues = await fetchViaPot(track, 'en');
+    if (!cues || track !== chosen) return;
     gotEn = true;
     log(`fetched ${cues.length} English cues (auto-translated, dual-sub).`);
     post({ type: ENGLISH_MSG, videoId: currentVideoId(), cues });
@@ -199,20 +220,31 @@ async function fetchEnglish(): Promise<void> {
 }
 
 function maybeFetch(): void {
-  void fetchZh();
+  void fetchCues();
   void fetchEnglish();
 }
 
-// Is a caption track currently selected (CC button on)? We never touch the
-// track, so this purely reflects the user's choice.
-function captionsOn(): boolean {
-  const player = getPlayer();
+// The caption track currently selected in the player, or null when the CC
+// button is off. We never touch the track, so this purely reflects the user's
+// choice.
+function selectedTrack(): { languageCode?: string } | null {
   try {
-    const t = player?.getOption?.('captions', 'track');
-    return !!t && !!(t.languageCode || t.vssId);
+    const t = getPlayer()?.getOption?.('captions', 'track');
+    return t && (t.languageCode || t.vssId) ? t : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+// Which study language to show. The language of the selected track when it is
+// a study language this video has; otherwise what we are already showing;
+// otherwise Mandarin before Vietnamese.
+function wantedLanguage(selected: { languageCode?: string } | null): LangCode | null {
+  const has = (lang: LangCode | null) => lang !== null && pickTrack(tracks, lang) !== null;
+  const ofSelected = studyLanguage(selected?.languageCode);
+  if (has(ofSelected)) return ofSelected;
+  if (has(study)) return study;
+  return has('zh') ? 'zh' : has('vi') ? 'vi' : null;
 }
 
 // The player fetches the timedtext lazily — only when it first renders a native
@@ -236,13 +268,27 @@ function announce(): void {
   const id = currentVideoId();
   if (!id || pr?.videoDetails?.videoId !== id) return;
   announced = true;
-  const tracks: CaptionTrack[] =
-    pr.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
+  tracks = pr.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? [];
   log(`video: "${pr.videoDetails?.title ?? ''}" (${id})`);
   if (tracks.length > 0) log(`available tracks: ${tracks.map(trackLabel).join(' | ')}`);
-  chosen = pickChineseTrack(tracks);
-  if (chosen) log(`Chinese track: ${trackLabel(chosen)} — overlay follows the CC button.`);
-  else log('no Chinese caption track — leaving YouTube captions alone.');
+  if (wantedLanguage(null) === null) {
+    log('no Chinese or Vietnamese caption track — leaving YouTube captions alone.');
+  }
+}
+
+// Move to another study language's track (or to none): forget what was fetched
+// for the old one, and have the content script clear it.
+function follow(lang: LangCode | null): void {
+  const switching = study !== null;
+  study = lang;
+  chosen = lang ? pickTrack(tracks, lang) : null;
+  cuesFetched = false;
+  gotEn = false;
+  wantEnglish = false;
+  lastCcOn = null;
+  lastApplies = null;
+  if (chosen) log(`study track: ${trackLabel(chosen)} — overlay follows the CC button.`);
+  if (switching) post({ type: NAV_MSG, videoId: currentVideoId() });
 }
 
 // Poll: learn the track list, then track the CC on/off state and drive fetching.
@@ -250,8 +296,12 @@ function tick(): void {
   if (!currentVideoId()) return; // not a watch page
   if (!announced) announce();
 
+  const selected = selectedTrack();
+  const wanted = wantedLanguage(selected);
+  if (wanted !== study) follow(wanted);
+
   const applies = !!chosen;
-  const on = captionsOn();
+  const on = selected !== null;
   if (on !== lastCcOn || applies !== lastApplies) {
     lastCcOn = on;
     lastApplies = applies;
@@ -270,9 +320,11 @@ function tick(): void {
 function restart(): void {
   clearTimeout(timer);
   announced = false;
+  tracks = [];
+  study = null;
   chosen = null;
-  zhFetched = false;
-  zhInFlight = false;
+  cuesFetched = false;
+  cuesInFlight = false;
   gotEn = false;
   enInFlight = false;
   wantEnglish = false;

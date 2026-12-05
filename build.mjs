@@ -12,6 +12,8 @@ cpSync('popup.html', 'dist/popup.html');
 cpSync('assets/cedict.tsv', 'dist/cedict.tsv');
 cpSync('assets/hsk.tsv', 'dist/hsk.tsv');
 cpSync('assets/freq.tsv', 'dist/freq.tsv');
+cpSync('assets/vi-dict.tsv', 'dist/vi-dict.tsv');
+cpSync('assets/vi-freq.tsv', 'dist/vi-freq.tsv');
 cpSync('assets/icons', 'dist/icons', { recursive: true });
 // SQLite-as-WASM for the popup's .apkg export (loaded via chrome.runtime.getURL)
 cpSync('node_modules/sql.js/dist/sql-wasm.wasm', 'dist/sql-wasm.wasm');

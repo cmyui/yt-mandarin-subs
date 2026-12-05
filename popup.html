@@ -48,14 +48,14 @@
 
     <div class="section modes">
       <h2>Display</h2>
-      <label><input type="checkbox" id="mode-pinyin" /> Pinyin above words</label>
+      <label><input type="checkbox" id="mode-pinyin" /> Pinyin above words (Mandarin)</label>
       <label><input type="checkbox" id="mode-english" /> English translation (dual-sub)</label>
       <label><input type="checkbox" id="mode-blurKnown" /> Blur known words (listening)
         <span class="hint">hover a blurred word to reveal it</span>
       </label>
     </div>
 
-    <!-- Hidden unless the active tab has a Chinese video loaded; the divider
+    <!-- Hidden unless the active tab has a study-language video loaded; the divider
          lives inside so it hides along with the section. -->
     <div id="video" hidden>
       <hr />
@@ -74,10 +74,12 @@
 
     <hr />
 
-    <div class="count">Known words: <b id="count">…</b></div>
+    <div class="count">
+      Known words: <b id="count-zh">…</b> Mandarin · <b id="count-vi">…</b> Vietnamese
+    </div>
 
     <div class="section">
-      <div class="label">Seed from HSK — marks all words up to a level as known:</div>
+      <div class="label">Seed from HSK — marks all Mandarin words up to a level as known:</div>
       <div class="levels">
         <button data-level="1">HSK 1</button>
         <button data-level="2">HSK 2</button>
@@ -90,7 +92,7 @@
     </div>
 
     <div class="section">
-      <button id="export-anki" class="full">Export known words (Anki deck)</button>
+      <button id="export-anki" class="full">Export Mandarin known words (Anki deck)</button>
       <div class="anki-hint">
         A complete .apkg: own deck, card layout, and spoken audio (device TTS).
         Re-importing a newer export updates your cards in place.
@@ -98,7 +100,11 @@
     </div>
 
     <div class="section">
-      <button id="reset" class="danger">Reset known words</button>
+      <button data-reset="zh" class="danger">Reset Mandarin known words</button>
+    </div>
+
+    <div class="section">
+      <button data-reset="vi" class="danger">Reset Vietnamese known words</button>
     </div>
 
     <div id="status" class="status"></div>

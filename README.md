@@ -98,8 +98,17 @@ re-renders as each resource arrives.
 
 ## Vietnamese
 
-Vietnamese is a second study language. Its engine (`src/vi.ts`) runs in the
-offline evaluation below; the extension itself does not use it yet.
+Vietnamese is a second study language. On a video with a Vietnamese caption
+track (manual or auto-generated) the overlay segments and defines Vietnamese
+the same way: hover tooltips with each part of speech's senses and a
+per-syllable breakdown, click-to-mark known words, dual-sub, listening mode,
+and the popup's difficulty preview. Vietnamese known words are kept in their own
+set. Pinyin mode, HSK levels and seeding, number readings and the Anki export
+exist for Mandarin only.
+
+When a video has both a Chinese and a Vietnamese track, the overlay follows the
+language of the track selected in YouTube's CC menu; with any other track
+selected it shows Mandarin.
 
 Written Vietnamese puts a space between every syllable, not every word: a word
 is one or more syllables (`sinh viên`, "student", is one word). The engine
@@ -179,14 +188,15 @@ keeps the old content script until it's refreshed).
   data pipeline. It reads the caption-track list from the player response, then
   — without changing the selected track or toggling CC — captures the
   pot-bearing `timedtext` URL from the player's own request, **refetches** the
-  Chinese track (and, for dual-sub, an English translation) as `json3`, and
+  Chinese or Vietnamese track (and, for dual-sub, an English translation) as `json3`, and
   posts the parsed cues to the content script. It also polls the player's
   caption on/off state and posts it. Re-fires on `yt-navigate-finish` (YouTube
   is an SPA).
 - **`src/content.ts`** runs in the extension's **isolated world** and is a thin
-  renderer: it receives cues + caption state, loads the bundled data
-  (dictionary / HSK / frequencies) and the known-word set, draws the overlay
-  (`src/overlay.ts`), and reports the active state to the background worker.
+  renderer: it receives cues + caption state, loads the study language's
+  bundled data (dictionary, frequencies, HSK levels) and the known-word sets,
+  draws the overlay (`src/overlay.ts`) through that language's engine, and
+  reports the active state to the background worker.
 - **`src/background.ts`** is the service worker: it sets the per-tab toolbar
   icon (blue = overlay active, gray = not) from static PNG glyph icons in
   `assets/icons/`.

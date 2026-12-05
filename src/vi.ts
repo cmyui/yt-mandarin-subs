@@ -7,7 +7,7 @@
 // is split into syllables, and neighbouring syllables are grouped into the
 // dictionary words they form.
 
-import { bestSplit, groupSenses, type Token, type WordView } from './lang';
+import { bestSplit, groupSenses, type Language, type Token, type WordView } from './lang';
 
 interface ViSense {
   text: string;
@@ -267,3 +267,17 @@ export function viWordView(word: string): WordView {
         : [],
   };
 }
+
+export const vi: Language = {
+  code: 'vi',
+  load: (url) => [loadViDict(url('vi-dict.tsv')), loadViFreq(url('vi-freq.tsv'))],
+  dictLoaded: () => dict !== null,
+  freqLoaded: () => freq !== null,
+  segmentLine: viSegmentLine,
+  wordView: viWordView,
+  partsLabel: 'syllables',
+  knownKey: viKey,
+  listedAs: (word) => word.toLowerCase(),
+  surprisal: (word) => -Math.log((freq?.get(viKey(word)) ?? UNSEEN) / freqTotal),
+  flatGloss: (word) => lookup(word)[0]?.senses.map((s) => s.text).join('; ') ?? '',
+};

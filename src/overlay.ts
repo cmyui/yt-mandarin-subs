@@ -1,15 +1,14 @@
 // Renders the subtitle overlay inside the YouTube player, driven by the <video>
-// clock. Each Chinese line is segmented into words; hovering a word shows a
-// tooltip with pinyin + dictionary definitions. The segmentation and gloss
-// selection logic lives in src/engine.ts (pure, also used by the offline eval
-// harness); this file owns the DOM.
+// clock. Each line of the study language is segmented into words; hovering a
+// word shows a tooltip with its dictionary entries. Segmentation and what a
+// word says are decided by the study language's engine (a Language, pure and
+// also used by the offline eval harness); this file owns the DOM.
 
-import { isLoaded } from './dict';
-import { freqLoaded } from './freq';
 import { isKnown, toggleKnown } from './known';
 import { cardinalReading, digitReading, isNumeric } from './numbers';
 import { getModes } from './modes';
-import { wordView, wordPinyin, segmentLine, videoStats, type VideoStats } from './engine';
+import { LANGUAGES } from './languages';
+import { videoStats, type Language, type VideoStats } from './lang';
 
 export interface RenderCue {
   startMs: number;
@@ -22,6 +21,7 @@ const OVERLAY_ID = 'mss-overlay';
 const TOOLTIP_ID = 'mss-tooltip';
 
 let cues: RenderCue[] = [];
+let lang: Language = LANGUAGES.zh; // the study language of `cues`
 let enCues: RenderCue[] = []; // English translation cues (dual-sub), own timing
 let overlayEl: HTMLDivElement | null = null;
 let lineEl: HTMLDivElement | null = null;
@@ -29,7 +29,7 @@ let enEl: HTMLDivElement | null = null;
 let tooltipEl: HTMLDivElement | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let running = false;
-let enabled = false; // overlay visible? (Chinese video + CC on)
+let enabled = false; // overlay visible? (video with a study-language track + CC on)
 let currentIdx = -1;
 let currentEnIdx = -1;
 
@@ -53,8 +53,8 @@ function ensureStyle(): void {
   const s = document.createElement('style');
   s.id = STYLE_ID;
   s.textContent = `
-    /* Hide YouTube's native captions only on Chinese videos we're handling, so
-       normal YouTube CC still works on videos without a Chinese track. */
+    /* Hide YouTube's native captions only on videos we're handling, so normal
+       YouTube CC still works on videos without a study-language track. */
     html.mss-hide-native .ytp-caption-window-container { display: none !important; }
     #${OVERLAY_ID} {
       position: absolute; left: 0; right: 0; bottom: 2.5%;
@@ -68,6 +68,11 @@ function ensureStyle(): void {
        class; raise the overlay above the control bar, matching native captions. */
     .html5-video-player:not(.ytp-autohide) #${OVERLAY_ID} { bottom: 72px; }
     #${OVERLAY_ID}.mss-hidden { visibility: hidden; }
+    /* Vietnamese: a font that carries its stacked diacritics, so a word is not
+       pieced together from fallback glyphs of the CJK fonts above. */
+    #${OVERLAY_ID}.mss-vi, #${TOOLTIP_ID}.mss-vi {
+      font-family: -apple-system, system-ui, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+    }
     #${OVERLAY_ID} .mss-line {
       display: inline-block; max-width: 100%;
       background: rgba(8,8,8,0.78); color: #fff;
@@ -93,7 +98,7 @@ function ensureStyle(): void {
     /* Listening mode: blur words you already know; hover to reveal. */
     #${OVERLAY_ID} .mss-word.mss-blur { filter: blur(5px); transition: filter 0.12s; }
     #${OVERLAY_ID} .mss-word.mss-blur:hover { filter: none; }
-    /* Dual-sub: English translation line below the Chinese. */
+    /* Dual-sub: English translation line below the study-language line. */
     #${OVERLAY_ID} .mss-en {
       display: inline-block; max-width: 100%; margin-top: 4px;
       background: rgba(8,8,8,0.7); color: #e6e6e6;
@@ -170,6 +175,8 @@ function ensureOverlay(): boolean {
     });
     resizeObserver.observe(player);
   }
+  overlayEl.classList.toggle('mss-vi', lang.code === 'vi');
+  tooltipEl.classList.toggle('mss-vi', lang.code === 'vi');
   return true;
 }
 
@@ -188,7 +195,7 @@ function buildWordTooltip(word: string): void {
   if (!tooltipEl) return;
   // What to say about the word is decided in the engine (wordView); this only
   // lays it out.
-  const { hskLevel, entries, parts } = wordView(word);
+  const { hskLevel, entries, parts } = lang.wordView(word);
 
   const head = document.createElement('div');
   head.className = 'mss-tt-word';
@@ -221,18 +228,18 @@ function buildWordTooltip(word: string): void {
   }
   if (entries.length === 0) {
     tooltipEl.appendChild(
-      ttDiv('mss-tt-muted', isLoaded() ? 'no dictionary entry' : 'loading dictionary…'),
+      ttDiv('mss-tt-muted', lang.dictLoaded() ? 'no dictionary entry' : 'loading dictionary…'),
     );
   }
 
   if (parts.length > 0) {
-    tooltipEl.appendChild(ttDiv('mss-tt-label', 'characters'));
+    tooltipEl.appendChild(ttDiv('mss-tt-label', lang.partsLabel));
     for (const { text, entry } of parts) {
       const row = document.createElement('div');
       row.className = 'mss-tt-char';
       if (entry) {
         const b = document.createElement('b');
-        b.textContent = `${text} ${entry.heading}`;
+        b.textContent = entry.heading ? `${text} ${entry.heading}` : text;
         row.appendChild(b);
         row.appendChild(document.createTextNode(` · ${entry.gloss}`));
       } else {
@@ -243,7 +250,7 @@ function buildWordTooltip(word: string): void {
   }
 
   tooltipEl.appendChild(
-    ttDiv('mss-tt-hint', isKnown(word) ? 'click: mark as unknown' : 'click: mark as known'),
+    ttDiv('mss-tt-hint', isKnown(lang.code, word) ? 'click: mark as unknown' : 'click: mark as known'),
   );
 }
 
@@ -289,22 +296,22 @@ function showTooltip(word: string, span: HTMLElement): void {
   tooltipEl.style.top = `${top}px`;
 }
 
-// Render a line as a mix of hoverable word spans (Chinese) and plain text.
+// Render a line as a mix of hoverable word spans and plain text.
 function renderLine(container: HTMLElement, text: string): void {
   container.textContent = '';
   const modes = getModes();
-  for (const { segment, kind } of segmentLine(text)) {
+  for (const { segment, kind } of lang.segmentLine(text)) {
     if (kind === 'word') {
       const span = document.createElement('span');
-      const known = isKnown(segment);
+      const known = isKnown(lang.code, segment);
       let cls = known ? 'mss-word' : 'mss-word mss-new';
       if (modes.blurKnown && known) cls += ' mss-blur';
       span.className = cls;
-      if (modes.pinyin) {
+      if (modes.pinyin && lang.annotation) {
         span.classList.add('mss-has-py');
         const py = document.createElement('span');
         py.className = 'mss-py';
-        py.textContent = wordPinyin(segment);
+        py.textContent = lang.annotation(segment);
         span.appendChild(py);
         span.appendChild(document.createTextNode(segment));
       } else {
@@ -313,7 +320,7 @@ function renderLine(container: HTMLElement, text: string): void {
       span.addEventListener('mouseenter', () => showTooltip(segment, span));
       span.addEventListener('mouseleave', hideTooltip);
       span.addEventListener('click', () => {
-        void toggleKnown(segment);
+        void toggleKnown(lang.code, segment);
         rerenderCurrent(); // reflect the new known/unknown state immediately
       });
       container.appendChild(span);
@@ -349,7 +356,7 @@ function loop(): void {
   const video = getVideo();
   if (overlayEl && lineEl && video) {
     if (!enabled) {
-      // CC off (or not a Chinese video): keep everything hidden.
+      // CC off (or no study-language track): keep everything hidden.
       overlayEl.classList.add('mss-hidden');
       enEl?.classList.add('mss-hidden');
       requestAnimationFrame(loop);
@@ -358,7 +365,7 @@ function loop(): void {
     const modes = getModes();
     const tMs = video.currentTime * 1000;
 
-    // Chinese line
+    // Study-language line
     const idx = cues.length ? activeCueIndexIn(cues, tMs) : -1;
     if (idx !== currentIdx) {
       currentIdx = idx;
@@ -393,8 +400,9 @@ function loop(): void {
   requestAnimationFrame(loop);
 }
 
-export function setCues(next: RenderCue[]): void {
+export function setCues(next: RenderCue[], language: Language): void {
   cues = next;
+  lang = language;
   currentIdx = -1;
   ensureStyle();
   ensureOverlay();
@@ -408,15 +416,15 @@ export function setCues(next: RenderCue[]): void {
 }
 
 // English translation cues for dual-sub mode (matched to playback by their own
-// timestamps, independent of the Chinese cue boundaries).
+// timestamps, independent of the study-language cue boundaries).
 export function setEnglishCues(next: RenderCue[]): void {
   enCues = next;
   currentEnIdx = -1;
 }
 
-// Reflect YouTube's caption state: hide native captions on Chinese videos we
-// handle, and show our overlay only when the CC button is on. `applies` = the
-// video has a Chinese track.
+// Reflect YouTube's caption state: hide native captions on videos we handle,
+// and show our overlay only when the CC button is on. `applies` = the video
+// has a study-language track.
 export function applyState(applies: boolean, ccOn: boolean): void {
   ensureStyle();
   document.documentElement.classList.toggle('mss-hide-native', applies);
@@ -459,10 +467,10 @@ export function rerenderCurrent(): void {
   currentEnIdx = -1;
 }
 
-// Difficulty stats for the currently loaded video (null until a Chinese
-// video's cues, the dictionary, and the frequency table — which the
-// information-weighted metrics depend on — are ready). Served to the popup.
+// Difficulty stats for the currently loaded video (null until its cues, the
+// dictionary, and the frequency table — which the information-weighted
+// metrics depend on — are ready). Served to the popup.
 export function currentVideoStats(): VideoStats | null {
-  if (cues.length === 0 || !isLoaded() || !freqLoaded()) return null;
-  return videoStats(cues, isKnown);
+  if (cues.length === 0 || !lang.dictLoaded() || !lang.freqLoaded()) return null;
+  return videoStats(lang, cues, (word) => isKnown(lang.code, word));
 }
