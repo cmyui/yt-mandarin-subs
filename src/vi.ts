@@ -61,6 +61,38 @@ export function loadViDict(url: string): Promise<void> {
   return loading;
 }
 
+// How often each word occurs in a reference corpus, keyed by viKey(word), and
+// the corpus's total word count. See scripts/build-vi-freq.mjs for the source.
+let freq: Map<string, number> | null = null;
+let freqTotal = 1;
+
+export function setViFreq(counts: Map<string, number>, total: number): void {
+  freq = counts;
+  freqTotal = total;
+}
+
+export function loadViFreq(url: string): Promise<void> {
+  if (freq) return Promise.resolve();
+  return fetch(url)
+    .then((r) => {
+      if (!r.ok) throw new Error(`vi freq fetch failed: HTTP ${r.status}`);
+      return r.text();
+    })
+    .then((text) => {
+      const counts = new Map<string, number>();
+      let total = 1;
+      for (const line of text.split('\n')) {
+        if (line.startsWith('#N=')) {
+          total = parseInt(line.slice(3), 10);
+          continue;
+        }
+        const [word, count] = line.split('\t');
+        if (count) counts.set(viKey(word), parseInt(count, 10));
+      }
+      setViFreq(counts, total);
+    });
+}
+
 // The five tone marks (grave, acute, tilde, hook above, dot below) as combining
 // characters. The other Vietnamese diacritics (â ă ê ô ơ ư) are part of the
 // vowel, not a tone, and are left alone.
@@ -103,10 +135,24 @@ function isWord(syllables: string[], key: string): boolean {
   });
 }
 
+// A word absent from the frequency table counts as seen this often.
+const UNSEEN = 0.5;
+// Dwarfs any sum of log-probabilities in one line, so the number of words is
+// compared first and their frequencies only between splits of equal length.
+const WORD_COST = 1000;
+
+// The score of one word in a split (higher is better): every word costs the
+// same, less a little for a rarer word. Without a frequency table all words
+// score alike.
+function wordScore(key: string): number {
+  return -WORD_COST + (freq ? Math.log((freq.get(key) ?? UNSEEN) / freqTotal) : 0);
+}
+
 // Split a line into tokens: Vietnamese words (one or more syllables) and the
 // text between them. Within a run of space-separated syllables, the split into
-// dictionary words (or single syllables) with the fewest words wins; there is
-// no word-frequency table for Vietnamese to weigh the candidates by. Before the
+// dictionary words (or single syllables) with the fewest words wins. Where two
+// dictionary words overlap (tập thể dục: tập thể + dục, or tập + thể dục) the
+// splits tie, and the one with the more frequent words wins. Before the
 // dictionary loads every syllable is its own word.
 export function viSegmentLine(text: string): Token[] {
   const tokens: Token[] = [];
@@ -128,11 +174,18 @@ export function viSegmentLine(text: string): Token[] {
     }
     i++;
     const keys = syllables.map(viKey);
-    const spans = bestSplit(syllables.length, MAX_SYLLABLES, (from, to) =>
-      to - from === 1 || isWord(syllables.slice(from, to), keys.slice(from, to).join(' '))
-        ? -1
-        : null,
-    );
+    // Positions are counted from the end of the phrase, so that when two
+    // splits still tie (no frequency table, or equal frequencies) the later
+    // word is the longer one: lái | xe máy, not lái xe | máy. That is right
+    // more often in Vietnamese, where the head of a phrase comes first.
+    const n = syllables.length;
+    const spans = bestSplit(n, MAX_SYLLABLES, (fromEnd, toEnd) => {
+      const [from, to] = [n - toEnd, n - fromEnd];
+      const key = keys.slice(from, to).join(' ');
+      return to - from === 1 || isWord(syllables.slice(from, to), key) ? wordScore(key) : null;
+    })
+      .map(([fromEnd, toEnd]) => [n - toEnd, n - fromEnd])
+      .reverse();
     spans.forEach(([from, to], k) => {
       if (k > 0) tokens.push({ segment: ' ', kind: 'text' });
       tokens.push({ segment: syllables.slice(from, to).join(' '), kind: 'word' });

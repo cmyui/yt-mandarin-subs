@@ -11,7 +11,7 @@ import { loadFreq } from '../src/freq.ts';
 import { cardinalReading } from '../src/numbers.ts';
 import { parseJson3 } from '../src/json3.ts';
 import * as eng from '../src/engine.ts';
-import { loadViDict, viSegmentLine, viWordView } from '../src/vi.ts';
+import { loadViDict, loadViFreq, viSegmentLine, viWordView } from '../src/vi.ts';
 
 // The data loaders fetch() their TSVs (in the extension: web-accessible
 // resources). Under Node, serve local files through the same interface.
@@ -28,7 +28,7 @@ if (!trackFile) {
 }
 
 if (viMode) {
-  await loadViDict('assets/vi-dict.tsv');
+  await Promise.all([loadViDict('assets/vi-dict.tsv'), loadViFreq('assets/vi-freq.tsv')]);
 } else {
   await Promise.all([
     loadDict('assets/cedict.tsv'),
