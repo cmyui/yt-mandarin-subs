@@ -30,9 +30,14 @@ glossed with pinyin/definitions, and adapted to your vocabulary level.
   `hsk1`…`hsk7-9`). Note guids are stable per word, so re-importing a newer
   export updates existing cards in place (Anki imports never delete — words
   removed from the known list stay until deleted in Anki).
-- **Video difficulty preview** in the popup: what % of the current video's
-  spoken words you know, and its most frequent new words (with pinyin + gloss)
-  for pre-study.
+- **Video difficulty preview** in the popup, designed around *comprehension*
+  rather than raw coverage (function words like 是/的 inflate word-counts
+  without carrying meaning): % of words known **and** % of *meaning* known
+  (each word weighted by its information content, −log p from the frequency
+  table); % of subtitle lines you can fully follow; the video's **theme words**
+  (TF·surprisal, so 零钱/温泉 rank above 嗯/那) with how many you know; and an
+  actionable goal — how many words to learn to reach the ~95% coverage that
+  research associates with comfortable comprehension.
 - **CC-button driven.** Your CC button stays yours: turn captions on and our
   overlay appears; turn them off and it's gone. On videos without a Chinese
   track, normal YouTube captions work untouched.
