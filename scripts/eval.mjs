@@ -1,12 +1,15 @@
-// Offline evaluation pipeline: fetch a video's Chinese captions (no browser
-// needed) and run them through the real extension engine, printing the full
-// segmentation/pinyin/gloss breakdown for review.
+// Offline evaluation pipeline: fetch a video's Chinese (or, with --vi,
+// Vietnamese) captions (no browser needed) and run them through the real
+// extension engine, printing the full segmentation/pinyin/gloss breakdown for
+// review.
 //
-//   npm run eval -- <videoId | youtube URL | path/to/file.json3> [--words] [--en]
+//   npm run eval -- <videoId | youtube URL | path/to/file.json3> [--words] [--en] [--vi [--auto]]
 //
 //   --words  unique-word table (count/pinyin/HSK/gloss) instead of line-by-line
 //   --en     also fetch YouTube's en machine translation (what dual-sub shows)
-//            and print it under each line for reference
+//            and print it under each line for reference (Chinese only)
+//   --vi     the video's Vietnamese track, through the Vietnamese engine
+//   --auto   with --vi: the auto-generated track even when a manual one exists
 //
 // Caption fetching uses yt-dlp, run ephemerally via `uvx` (install: brew
 // install uv). Downloads are cached in .cache/eval/. A local .json3 file can be
@@ -19,7 +22,7 @@ const args = process.argv.slice(2);
 const flags = args.filter((a) => a.startsWith('--'));
 const target = args.find((a) => !a.startsWith('--'));
 if (!target) {
-  console.error('usage: npm run eval -- <videoId|url|file.json3> [--words] [--en]');
+  console.error('usage: npm run eval -- <videoId|url|file.json3> [--words] [--en] [--vi [--auto]]');
   process.exit(2);
 }
 
@@ -52,26 +55,31 @@ function fetchSubs(id, langs) {
   }
 }
 
-let zhFile;
+let trackFile;
 let enFile;
 if (existsSync(target) && target.endsWith('.json3')) {
-  zhFile = target;
+  trackFile = target;
 } else {
   const id = videoIdOf(target);
   if (!id) {
     console.error(`not a video id/URL or .json3 file: ${target}`);
     process.exit(2);
   }
-  zhFile = findSub(id, 'zh');
-  if (!zhFile) {
-    fetchSubs(id, 'zh-Hans,zh-Hant,zh');
-    zhFile = findSub(id, 'zh');
+  // yt-dlp names an auto-generated track in its spoken language `<lang>-orig`;
+  // plain `vi` is the manual track when there is one, else the same auto track.
+  const vi = flags.includes('--vi');
+  const viLang = flags.includes('--auto') ? 'vi-orig' : 'vi';
+  const [langs, prefix] = vi ? [viLang, `${viLang}.`] : ['zh-Hans,zh-Hant,zh', 'zh'];
+  trackFile = findSub(id, prefix);
+  if (!trackFile) {
+    fetchSubs(id, langs);
+    trackFile = findSub(id, prefix);
   }
-  if (!zhFile) {
-    console.error(`no Chinese caption track found for ${id}`);
+  if (!trackFile) {
+    console.error(`no ${vi ? 'Vietnamese' : 'Chinese'} caption track found for ${id}`);
     process.exit(1);
   }
-  if (flags.includes('--en')) {
+  if (flags.includes('--en') && !vi) {
     enFile = findSub(id, 'en');
     if (!enFile) {
       fetchSubs(id, 'en-zh-Hans,en-zh-Hant,en-zh');
@@ -93,6 +101,6 @@ await esbuild.build({
 });
 execFileSync(
   process.execPath,
-  [`${CACHE}/entry.bundle.mjs`, zhFile, ...(enFile ? [enFile] : []), ...flags],
+  [`${CACHE}/entry.bundle.mjs`, trackFile, ...(enFile ? [enFile] : []), ...flags],
   { stdio: 'inherit' },
 );

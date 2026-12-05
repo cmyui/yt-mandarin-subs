@@ -9,6 +9,16 @@ import { getOverride } from './overrides';
 import { freqLoaded, wordLogProb } from './freq';
 import { hskLevel } from './hsk';
 import { isNumeric } from './numbers';
+import {
+  MAX_SENSES,
+  bestSplit,
+  groupSenses,
+  type EntryView,
+  type GlossView,
+  type PartView,
+  type Token,
+  type WordView,
+} from './lang';
 
 const HAN_RE = /[㐀-鿿]/; // CJK ideographs
 
@@ -141,11 +151,6 @@ function resolveGloss(gloss: string): string {
   return resolved && !XREF_RE.test(resolved) ? resolved : gloss;
 }
 
-// Show at most this many senses. CC-CEDICT orders senses roughly common-first,
-// so the tail of a huge entry (就 has 20+) is archaic/niche usage that buries
-// the meaning a learner needs.
-const MAX_SENSES = 8;
-
 // Cleaned, cross-reference-resolved gloss ready for display, capped to the
 // leading senses ("…" marks the cut).
 export function displayGloss(defs: string[]): string {
@@ -154,11 +159,10 @@ export function displayGloss(defs: string[]): string {
   return senses.length > MAX_SENSES ? `${senses.slice(0, MAX_SENSES).join('; ')}; …` : gloss;
 }
 
-// Usage-register tags describe WHEN a sense is used (formality, region,
-// politeness) — those senses move to their own labeled tooltip line so main
-// meanings stay uncluttered. Meaning-relationship tags ((figurative),
-// (literally), domains) stay inline: in an idiom entry the (figurative) sense
-// IS the main meaning and must not be demoted.
+// CC-CEDICT's usage-register tags (see groupSenses). Meaning-relationship tags
+// ((figurative), (literally), domains) are not among them and stay inline: in
+// an idiom entry the (figurative) sense IS the main meaning and must not be
+// demoted.
 const REGISTER_LABELS = new Set([
   'euphemistic',
   'colloquial',
@@ -172,16 +176,6 @@ const REGISTER_LABELS = new Set([
   'archaic',
   'honorific',
 ]);
-
-export interface SenseGroup {
-  label: string; // e.g. "euphemistic" or "colloquial, Taiwan"
-  text: string; // that group's senses, "; "-joined
-}
-
-export interface GlossView {
-  main: string; // untagged senses (capped), "; "-joined
-  groups: SenseGroup[]; // register-tagged senses, in first-appearance order
-}
 
 // Split a cleaned sense's leading/trailing register tags from its text.
 // Handles stacked tags: "(colloquial) (Taiwan) x" and trailing "x (vulgar)".
@@ -206,31 +200,14 @@ function splitRegister(sense: string): { text: string; labels: string[] } {
 // senses grouped onto labeled lines below.
 export function glossView(defs: string[]): GlossView {
   const gloss = resolveGloss(cleanGloss(defs.join('; ')));
-  const main: string[] = [];
-  const groups = new Map<string, string[]>();
+  const senses: { text: string; labels: string[] }[] = [];
   for (const sense of gloss.split('; ')) {
     const { text, labels } = splitRegister(sense);
     if (!text) continue;
-    if (labels.length === 0) {
-      main.push(sense); // keep as-is, including inline (figurative) etc.
-    } else {
-      const key = labels.join(', ');
-      const arr = groups.get(key);
-      if (arr) arr.push(text);
-      else groups.set(key, [text]);
-    }
+    // an untagged sense is kept as-is, including inline (figurative) etc.
+    senses.push(labels.length === 0 ? { text: sense, labels } : { text, labels });
   }
-  const capped =
-    main.length > MAX_SENSES ? `${main.slice(0, MAX_SENSES).join('; ')}; …` : main.join('; ');
-  return {
-    main: capped,
-    groups: [...groups.entries()].map(([label, senses]) => ({ label, text: senses.join('; ') })),
-  };
-}
-
-export interface EntryView {
-  pinyin: string; // display-ready (tone marks)
-  view: GlossView;
+  return groupSenses(senses);
 }
 
 // A word's entries rendered for display: ranked, resolved, and deduplicated.
@@ -248,7 +225,7 @@ export function entryViews(entries: DictEntry[]): EntryView[] {
     const key = [pinyin.toLowerCase(), view.main, ...view.groups.map((g) => `${g.label}\u0001${g.text}`)].join('\u0001');
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ pinyin, view });
+    out.push({ heading: pinyin, view });
   }
   return out;
 }
@@ -298,53 +275,38 @@ function redupGloss(word: string, base: DictEntry[]): string {
   return `reduplication of ${[...word][0]} · ${displayGloss(base[0].defs)}`;
 }
 
-export interface CharView {
-  char: string;
-  // The character's reading and gloss; null when it has no dictionary entry.
-  entry: { pinyin: string; gloss: string } | null;
-}
-
-// Everything the UI says about one word token. The hover tooltip, the Anki
-// card and the offline eval all render this one structure.
-export interface WordView {
-  level: number | null; // HSK level (1–7, where 7 is the combined 7–9 band)
-  // Each distinct reading with its senses, best first. Empty when the word has
-  // no dictionary entry, or the dictionary has not loaded yet.
-  readings: EntryView[];
-  // Per-character breakdown of a multi-character word (公交车 → 公 public / 交
-  // hand over / 车 vehicle); empty for a single character.
-  characters: CharView[];
-}
-
+// What the UI says about one Mandarin word token: each distinct reading with
+// its senses, the HSK level, and a per-character breakdown. The hover tooltip,
+// the Anki card and the offline eval all render this one structure.
 // Priority: curated override → dictionary entries (a long reduplication keyed
 // by its doubled form) → reduplication base-character fallback.
 export function wordView(word: string): WordView {
   const chars = [...word];
   const key = glossKeyOf(word);
   const override = getOverride(key);
-  const entries = lookup(key);
-  const ranked = entries && entries.length > 0 ? rankEntries(entries) : null;
+  const dictEntries = lookup(key);
+  const ranked = dictEntries && dictEntries.length > 0 ? rankEntries(dictEntries) : null;
   const redupFb = redupFallbackEntries(word);
 
-  let readings: EntryView[] = [];
+  let entries: EntryView[] = [];
   if (override) {
-    readings = [{ pinyin: override.pinyin, view: { main: override.gloss, groups: [] } }];
+    entries = [{ heading: override.pinyin, view: { main: override.gloss, groups: [] } }];
   } else if (ranked) {
-    readings = entryViews(ranked);
+    entries = entryViews(ranked);
     // A run of three or more shows only its best reading, with the pinyin
     // cycled to the token's length (哈哈哈 → hā hā hā).
     const runPinyin = chars.length > 2 && isRepeatRun(word) ? repeatRunPinyin(word) : null;
-    if (runPinyin) readings = [{ ...readings[0], pinyin: runPinyin }];
+    if (runPinyin) entries = [{ ...entries[0], heading: runPinyin }];
   } else if (redupFb) {
-    readings = [
+    entries = [
       {
-        pinyin: repeatRunPinyin(word) ?? '',
+        heading: repeatRunPinyin(word) ?? '',
         view: { main: redupGloss(word, redupFb), groups: [] },
       },
     ];
   }
 
-  const characters: CharView[] = [];
+  const parts: PartView[] = [];
   if (chars.length > 1 && isLoaded()) {
     // Use the word's own pinyin to pick each character's reading in context, so
     // polyphonic characters resolve correctly (行 in 银行 → háng, not xíng).
@@ -359,23 +321,23 @@ export function wordView(word: string): WordView {
       const charOverride = getOverride(char);
       const charEntries = lookup(char);
       if (charOverride) {
-        characters.push({ char, entry: { pinyin: charOverride.pinyin, gloss: charOverride.gloss } });
+        parts.push({ text: char, entry: { heading: charOverride.pinyin, gloss: charOverride.gloss } });
       } else if (charEntries && charEntries.length > 0) {
         const e = pickEntry(charEntries, aligned ? wordSylls[k] : undefined);
-        characters.push({
-          char,
-          entry: { pinyin: pinyinNumToDiacritic(e.pinyin), gloss: displayGloss(e.defs.slice(0, 2)) },
+        parts.push({
+          text: char,
+          entry: { heading: pinyinNumToDiacritic(e.pinyin), gloss: displayGloss(e.defs.slice(0, 2)) },
         });
       } else {
-        characters.push({ char, entry: null });
+        parts.push({ text: char, entry: null });
       }
     });
   }
 
   return {
-    level: hskLevel(key) ?? (redupFb ? hskLevel(chars[0]) : null),
-    readings,
-    characters,
+    hskLevel: hskLevel(key) ?? (redupFb ? hskLevel(chars[0]) : null),
+    entries,
+    parts,
   };
 }
 
@@ -542,40 +504,16 @@ export function wordPinyin(word: string): string {
 
 const MAX_WORD = 6;
 
-export interface Token {
-  segment: string;
-  // 'word': a Chinese word — hoverable, and tracked as known/unknown.
-  // 'number': an Arabic numeral run — hoverable (computed reading), not tracked.
-  // 'text': anything else (punctuation, spaces, other scripts), shown as-is.
-  kind: 'word' | 'number' | 'text';
-}
-
 // Frequency-weighted (Viterbi) segmentation of a run of Chinese: find the split
 // into CC-CEDICT words (or single characters) that maximizes total word
 // log-probability. This resolves greedy ambiguities correctly — 有一点点 →
 // 有 / 一点点 (not 有一点 / orphaned 点), 买价格 → 买 / 价格 (not 买价 / 格) —
 // because it prefers the more frequent word sequence overall.
 function viterbiHan(s: string): string[] {
-  const n = s.length;
-  const best = new Array<number>(n + 1).fill(-Infinity);
-  const back = new Array<number>(n + 1).fill(0);
-  best[0] = 0;
-  for (let i = 1; i <= n; i++) {
-    for (let len = 1; len <= Math.min(MAX_WORD, i); len++) {
-      const j = i - len;
-      const word = s.slice(j, i);
-      if (len === 1 || has(word)) {
-        const score = best[j] + wordLogProb(word);
-        if (score > best[i]) {
-          best[i] = score;
-          back[i] = j;
-        }
-      }
-    }
-  }
-  const out: string[] = [];
-  for (let i = n; i > 0; i = back[i]) out.unshift(s.slice(back[i], i));
-  return out;
+  return bestSplit(s.length, MAX_WORD, (from, to) => {
+    const word = s.slice(from, to);
+    return to - from === 1 || has(word) ? wordLogProb(word) : null;
+  }).map(([from, to]) => s.slice(from, to));
 }
 
 // Greedy forward maximum-matching fallback, used after the dictionary loads but
