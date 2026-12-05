@@ -108,12 +108,18 @@ function pickTrack(tracks: CaptionTrack[], lang: LangCode): CaptionTrack | null 
 // track/translation from it.
 let potUrl: string | null = null;
 
+// Called for each caption request the player makes. A request for the current
+// video gives us a fresh pot-bearing URL, and is the one thing that lets a
+// failed fetch of ours be tried again.
 function noteTimedtextUrl(url: string): void {
   try {
-    if (new URL(url, location.href).searchParams.get('v') === currentVideoId()) potUrl = url;
+    if (new URL(url, location.href).searchParams.get('v') !== currentVideoId()) return;
   } catch {
-    // ignore
+    return;
   }
+  potUrl = url;
+  cuesFailed = false;
+  enFailed = false;
 }
 
 // Query parameters that identify one caption track among a video's tracks. An
@@ -136,11 +142,18 @@ async function fetchViaPot(track: CaptionTrack, tlang: string | null): Promise<C
     u.searchParams.set('fmt', 'json3');
     if (tlang) u.searchParams.set('tlang', tlang);
     else u.searchParams.delete('tlang');
-    const body = await fetch(u.toString(), { credentials: 'same-origin' }).then((r) => r.text());
-    if (!body) return null;
+    // Through the unhooked fetch: the hooks below must only ever see the
+    // player's own requests, never ours.
+    const res = await origFetch.call(window, u.toString(), { credentials: 'same-origin' });
+    const body = res.ok ? await res.text() : '';
+    if (!body) {
+      log(`caption request returned nothing (HTTP ${res.status}); not asking again until the player requests captions.`);
+      return null;
+    }
     const cues = parseJson3(body);
     return cues.length > 0 ? cues : null;
-  } catch {
+  } catch (err) {
+    log('caption request failed; not asking again until the player requests captions.', err);
     return null;
   }
 }
@@ -177,6 +190,12 @@ let chosen: CaptionTrack | null = null; // its track
 let announced = false;
 let cuesFetched = false;
 let cuesInFlight = false;
+// A fetch of ours failed (YouTube answers 429 when it is rate-limiting, and an
+// empty body when it will not serve the track). Asking again cannot help and
+// repeated asking prolongs a rate limit, so we wait for the player's next
+// caption request.
+let cuesFailed = false;
+let enFailed = false;
 let gotEn = false;
 let enInFlight = false;
 let wantEnglish = false;
@@ -186,18 +205,21 @@ let nudges = 0;
 let timer: number | undefined;
 const MAX_NUDGES = 5;
 
-// The in-flight guards are load-bearing: fetchViaPot calls fetch() on a
-// timedtext URL, which trips our own fetch/XHR hooks below → maybeFetch() →
-// fetchCues() again. Setting the guard synchronously (before the await) makes
-// the re-entrant call bail instead of fanning out into an unbounded refetch
-// storm. A result for a track we have since moved off is dropped.
+// Both the poll and the player-request hook call this, so the in-flight guard
+// (set synchronously, before the await) keeps them from fetching twice at once.
+// A result for a track we have since moved off is dropped. A failure is not
+// retried here: see cuesFailed.
 async function fetchCues(): Promise<void> {
-  if (cuesFetched || cuesInFlight || !chosen || !potUrl) return;
+  if (cuesFetched || cuesFailed || cuesInFlight || !chosen || !potUrl) return;
   cuesInFlight = true;
   const track = chosen;
   try {
     const cues = await fetchViaPot(track, null);
-    if (!cues || track !== chosen) return;
+    if (track !== chosen) return;
+    if (!cues) {
+      cuesFailed = true;
+      return;
+    }
     cuesFetched = true;
     log(`fetched ${cues.length} cues — overlay ready.`);
     post({ type: CUES_MSG, videoId: currentVideoId(), lang: study, cues });
@@ -207,12 +229,16 @@ async function fetchCues(): Promise<void> {
 }
 
 async function fetchEnglish(): Promise<void> {
-  if (gotEn || enInFlight || !wantEnglish || !chosen || !potUrl) return;
+  if (gotEn || enFailed || enInFlight || !wantEnglish || !chosen || !potUrl) return;
   enInFlight = true;
   const track = chosen;
   try {
     const cues = await fetchViaPot(track, 'en');
-    if (!cues || track !== chosen) return;
+    if (track !== chosen) return;
+    if (!cues) {
+      enFailed = true;
+      return;
+    }
     gotEn = true;
     log(`fetched ${cues.length} English cues (auto-translated, dual-sub).`);
     post({ type: ENGLISH_MSG, videoId: currentVideoId(), cues });
@@ -285,7 +311,9 @@ function follow(lang: LangCode | null): void {
   study = lang;
   chosen = lang ? pickTrack(tracks, lang) : null;
   cuesFetched = false;
+  cuesFailed = false;
   gotEn = false;
+  enFailed = false;
   wantEnglish = false;
   lastCcOn = null;
   lastApplies = null;
@@ -326,8 +354,10 @@ function restart(): void {
   study = null;
   chosen = null;
   cuesFetched = false;
+  cuesFailed = false;
   cuesInFlight = false;
   gotEn = false;
+  enFailed = false;
   enInFlight = false;
   wantEnglish = false;
   potUrl = null;

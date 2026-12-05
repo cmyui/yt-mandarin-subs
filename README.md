@@ -235,9 +235,11 @@ machine translation). So `page.ts`:
 
 1. Hooks `fetch`/`XMLHttpRequest` at `document_start`, before the player runs,
    to capture any `timedtext` URL for the current video's `v=`.
-2. Refetches that URL as `json3` for the chosen `zh*` track (and `tlang=en` for
-   dual-sub), guarding against re-entrancy — our own refetch would otherwise
-   trip the same hook. The parameters that identify the track (`lang`, `kind`,
+2. Refetches that URL as `json3` for the chosen track (and `tlang=en` for
+   dual-sub), through the unhooked `fetch` so our own request is not mistaken
+   for the player's. If the refetch fails (YouTube answers HTTP 429 when it is
+   rate-limiting captions), it is not repeated until the player next requests
+   captions, for instance when CC or the track is toggled. The parameters that identify the track (`lang`, `kind`,
    `variant`, `name`) are taken from the track's own `baseUrl`, because the
    captured URL may be for a different track. An auto-generated track is only
    served with its `kind=asr` and `variant`.
